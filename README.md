@@ -22,6 +22,12 @@ The browser opens automatically. To stop Sweepr, press **Ctrl+C** in the termina
 
 To start Sweepr at login and add it to your Applications folder, run `bash launchagent/install.sh` (undo with `bash launchagent/uninstall.sh`). See [Running as a service](docs/service.md) for details.
 
+## Screenshots
+
+| Applications | App files | Storage Analyzer |
+| --- | --- | --- |
+| ![Sweepr listing the installed applications with sizes](docs/images/apps-list.png) | ![Sweepr showing the associated files for one application](docs/images/app-files.png) | ![Sweepr storage analyzer ranking folders by disk usage](docs/images/storage-view.png) |
+
 ## Documentation
 
 Full documentation lives in the [`docs/`](docs/) folder:
