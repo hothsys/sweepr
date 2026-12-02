@@ -10,3 +10,7 @@ __pycache__/
 
 CLAUDE.md
 AGENTS.md
+
+# Tests
+tests/node_modules/
+tests/test-results/
