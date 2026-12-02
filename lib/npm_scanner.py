@@ -4,7 +4,7 @@ import re
 import shutil
 import subprocess
 import time
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from lib.log import log
 
@@ -193,7 +193,7 @@ def _get_install_date(pkg_dir):
     try:
         stat = os.stat(pkg_dir)
         ts = getattr(stat, "st_birthtime", stat.st_ctime)
-        return datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     except OSError as e:
         log.warning("_get_install_date: failed for %s: %s", pkg_dir, e)
         return None

@@ -3,7 +3,7 @@ import os
 import re as _re
 import subprocess
 import time
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from lib.log import log
 
@@ -424,7 +424,7 @@ def _format_timestamp(ts):
     if not ts:
         return None
     try:
-        return datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (OSError, ValueError):
         return None
 

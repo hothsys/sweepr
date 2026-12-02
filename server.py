@@ -1088,7 +1088,7 @@ class RequestHandler(BaseHTTPRequestHandler):
         with _offered_lock:
             agents = [_offered_agents.get(p) for p in paths]
         if None in agents:
-            unknown = [p for p, a in zip(paths, agents, strict=False) if a is None]
+            unknown = [p for p, a in zip(paths, agents) if a is None]
             log.warning(
                 "_handle_agent_trash: rejected %d path(s) not in the last agent scan: %s",
                 len(unknown),
