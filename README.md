@@ -15,10 +15,10 @@ Requirements: macOS and Python 3.8+ ([Python on macOS](https://docs.python.org/3
 ```bash
 git clone https://github.com/hothsys/sweepr
 cd sweepr
-python3 server.py
+./server.sh start
 ```
 
-The browser opens automatically. To stop Sweepr, press **Ctrl+C** in the terminal.
+The browser opens automatically. Stop with `./server.sh stop` (`status` and `logs` work too).
 
 To start Sweepr at login and add it to your Applications folder, run `bash launchagent/install.sh` (undo with `bash launchagent/uninstall.sh`). See [Running as a service](docs/service.md) for details.
 
