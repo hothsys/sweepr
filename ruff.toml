@@ -3,7 +3,7 @@
 # same rules; refresh the copy when this file changes.
 # Per-repo overrides (e.g. an older target-version) belong in the repo's copy.
 
-target-version = "py311"
+target-version = "py38"
 line-length = 100
 
 [lint]
