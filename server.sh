@@ -59,6 +59,7 @@ start() {
 
 
   echo "Starting $APP_TITLE on port $port (log: ${LOG_FILE#"$APP_DIR"/})..."
+  export SWEEPR_PORT="$port"
   nohup python3 -u "$APP_DIR/server.py" >"$LOG_FILE" 2>&1 &
   echo $! >"$PID_FILE"
   echo "$port" >"$PORT_FILE"
