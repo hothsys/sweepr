@@ -52,7 +52,7 @@ from lib.trash import (
     quit_app,
 )
 
-PORT = 47836
+PORT = int(os.environ.get("SWEEPR_PORT", 47836))
 BIND_HOST = "localhost"
 PID_FILE = "/tmp/sweepr.pid"
 BASE_DIR = Path(__file__).parent
