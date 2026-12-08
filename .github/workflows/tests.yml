@@ -1,0 +1,27 @@
+# Runs the Python unit tests (tests/python) on every pull request and on pushes to main.
+# They cover the removal safety checks: system apps, Sweepr's own launcher, Homebrew cask
+# apps, and paths that were not offered for the app. They use fake folders and fake app
+# bundles, and the Trash call is replaced, so nothing real is touched.
+#
+# macOS runner: the guards deal with macOS paths and app bundles.
+# Advisory for now: it reports on every PR, and becomes a required check only after a few
+# green runs. That flip is The Boss's call.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s tests/python -v
