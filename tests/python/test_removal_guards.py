@@ -1,0 +1,229 @@
+"""Tests for the removal safety checks (sweepr #19).
+
+Covers the four guards in server._handle_trash (a system app, Sweepr's own launcher,
+an app a Homebrew cask owns, and file paths that were not offered for that app) and the
+protected-path checks in lib/trash.py. Everything runs on temporary fake folders and fake
+app bundles. The Trash call is replaced, so no real file is moved.
+
+Standard library only. Run from the repo root:
+    python3 -m unittest discover -s tests/python -v
+"""
+
+import contextlib
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import server
+from lib import trash
+
+
+def make_app(root, name, **extra):
+    """A fake app bundle under root, plus the app dict the scanner would build for it."""
+    bundle = Path(root) / f"{name}.app"
+    (bundle / "Contents").mkdir(parents=True)
+    app = {
+        "name": name,
+        "path": str(bundle),
+        "bundle_id": f"com.example.{name.lower()}",
+        "is_system": False,
+        "size": 1024,
+    }
+    app.update(extra)
+    return app
+
+
+class FakeHandler(server.RequestHandler):
+    """The real _handle_trash, with the socket and the request parsing left out."""
+
+    def __init__(self, body):
+        self._body = body
+        self.sent = []
+
+    def _send_json(self, data, status=200):
+        self.sent.append((status, data))
+
+
+class TrashGuardTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.trashed = []
+
+        def fake_trash(paths):
+            self.trashed.extend(paths)
+            return {"success": list(paths), "failed": []}
+
+        patches = {
+            "_trash": fake_trash,
+            "quit_app": lambda path: {"ok": True},
+            "find_login_items": lambda path: [],
+            "delete_login_items": lambda items: [],
+            "_invalidate_apps": lambda: None,
+            "disk_usage": lambda path: (0, 0),
+        }
+        for name, value in patches.items():
+            p = mock.patch.object(server, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        server._offered_files.clear()
+        self.addCleanup(server._offered_files.clear)
+
+    @contextlib.contextmanager
+    def scanner_says(self, app, found):
+        """find_app returns app, and the file scan offers the dicts in found."""
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(server, "find_app", lambda identifier: app))
+            stack.enter_context(mock.patch.object(server, "_other_apps", lambda a: []))
+            stack.enter_context(
+                mock.patch.object(server, "find_associated_files", lambda *a, **k: found)
+            )
+            yield
+
+    def run_trash(self, app, body, associated=()):
+        """Call _handle_trash for app. associated is what the file scan would offer."""
+        with self.scanner_says(app, [{"path": p} for p in associated]):
+            handler = FakeHandler(body)
+            handler._handle_trash(app["path"])
+        self.assertEqual(len(handler.sent), 1)
+        return handler.sent[0]
+
+    def test_system_app_is_blocked(self):
+        app = make_app(self.root, "Safari", is_system=True)
+        status, data = self.run_trash(app, {"include_app": True, "file_paths": []})
+        self.assertEqual(status, 403)
+        self.assertIn("system", data["error"].lower())
+        self.assertEqual(self.trashed, [])
+
+    def test_sweeprs_own_launcher_is_blocked(self):
+        app = make_app(self.root, "Sweepr", is_self=True)
+        status, data = self.run_trash(app, {"include_app": True, "file_paths": []})
+        self.assertEqual(status, 403)
+        self.assertIn("itself", data["error"])
+        self.assertEqual(self.trashed, [])
+
+    def test_homebrew_cask_app_is_blocked(self):
+        app = make_app(self.root, "Firefox", brew_cask="firefox")
+        status, data = self.run_trash(app, {"include_app": True, "file_paths": []})
+        self.assertEqual(status, 409)
+        self.assertIn("firefox", data["error"])
+        self.assertEqual(self.trashed, [])
+
+    def test_homebrew_cask_app_is_blocked_when_include_app_is_missing(self):
+        app = make_app(self.root, "Firefox", brew_cask="firefox")
+        status, _ = self.run_trash(app, {"file_paths": []})
+        self.assertEqual(status, 409)
+        self.assertEqual(self.trashed, [])
+
+    def test_cask_app_files_alone_can_go_when_the_app_stays(self):
+        app = make_app(self.root, "Firefox", brew_cask="firefox")
+        cache = str(self.root / "firefox-cache")
+        status, data = self.run_trash(
+            app, {"include_app": False, "file_paths": [cache]}, associated=[cache]
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["success"], [cache])
+        self.assertNotIn(app["path"], self.trashed)
+
+    def test_path_that_was_not_offered_is_rejected(self):
+        app = make_app(self.root, "Notes")
+        offered = str(self.root / "notes-support")
+        stranger = str(self.root / "photos-library")
+        status, data = self.run_trash(
+            app, {"include_app": True, "file_paths": [offered, stranger]}, associated=[offered]
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("not associated", data["error"])
+        self.assertEqual(self.trashed, [], "one rejected path must stop the whole request")
+
+    def test_path_cached_as_offered_is_accepted_and_others_are_not(self):
+        app = make_app(self.root, "Notes")
+        offered = str(self.root / "notes-support")
+        with server._offered_lock:
+            server._offered_files[app["path"]] = {offered}
+        status, _ = self.run_trash(app, {"include_app": True, "file_paths": [offered]})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.trashed, [offered, app["path"]])
+        status, _ = self.run_trash(
+            app, {"include_app": True, "file_paths": [str(self.root / "elsewhere")]}
+        )
+        self.assertEqual(status, 403)
+
+    def test_protected_files_are_not_offered_by_the_scan(self):
+        app = make_app(self.root, "Notes")
+        protected = str(self.root / "protected-thing")
+        with self.scanner_says(app, [{"path": protected, "protected": True}]):
+            handler = FakeHandler({"include_app": True, "file_paths": [protected]})
+            handler._handle_trash(app["path"])
+        self.assertEqual(handler.sent[0][0], 403)
+        self.assertEqual(self.trashed, [])
+
+    def test_file_paths_must_be_a_list_of_strings(self):
+        app = make_app(self.root, "Notes")
+        status, _ = self.run_trash(app, {"include_app": True, "file_paths": "not-a-list"})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.trashed, [])
+
+    def test_unknown_app_is_404(self):
+        with mock.patch.object(server, "find_app", lambda identifier: None):
+            handler = FakeHandler({})
+            handler._handle_trash("com.example.nothing")
+        self.assertEqual(handler.sent[0][0], 404)
+
+
+class ProtectedPathTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+
+    def test_system_locations_are_not_safe(self):
+        for path in ("/System/Applications/Safari.app", "/usr/bin", "/usr", "/bin/ls", "/sbin"):
+            self.assertFalse(trash.is_safe_to_trash(path), path)
+
+    def test_top_level_folders_are_not_safe(self):
+        for path in ("/", "/Applications", "/Library", "/Users", str(Path.home())):
+            self.assertFalse(trash.is_safe_to_trash(path), path)
+
+    def test_credential_folders_are_not_safe(self):
+        for name in (".ssh", ".gnupg", ".aws", ".kube"):
+            self.assertFalse(trash.is_safe_to_trash(str(Path.home() / name)), name)
+
+    def test_sweeprs_own_folder_and_what_holds_it_are_not_safe(self):
+        launcher = self.root / "Downloads" / "sweepr"
+        (launcher / "lib").mkdir(parents=True)
+        with mock.patch.object(trash, "SELF_DIR", str(launcher)):
+            self.assertFalse(trash.is_safe_to_trash(str(launcher)))
+            self.assertFalse(trash.is_safe_to_trash(str(launcher / "lib")))
+            self.assertFalse(trash.is_safe_to_trash(str(launcher.parent)))
+            self.assertTrue(trash.is_safe_to_trash(str(self.root / "elsewhere")))
+
+    def test_a_fake_app_bundle_is_safe(self):
+        app = make_app(self.root, "Notes")
+        self.assertTrue(trash.is_safe_to_trash(app["path"]))
+
+    def test_move_to_trash_refuses_a_protected_path_and_leaves_it_alone(self):
+        launcher = self.root / "sweepr"
+        launcher.mkdir()
+        marker = launcher / "keep.txt"
+        marker.write_text("keep")
+        with mock.patch.object(trash, "SELF_DIR", str(launcher)):
+            result = trash.move_to_trash([str(launcher)])
+        self.assertEqual(result["success"], [])
+        self.assertEqual(result["failed"][0]["error"], "Protected path")
+        self.assertTrue(marker.exists())
+
+    def test_symlink_into_a_protected_place_is_not_safe(self):
+        link = self.root / "innocent.app"
+        os.symlink("/usr", link)
+        self.assertFalse(trash.is_safe_to_trash(str(link)))
+
+
+if __name__ == "__main__":
+    unittest.main()
