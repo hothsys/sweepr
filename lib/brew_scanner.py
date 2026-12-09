@@ -206,12 +206,18 @@ def _registered_services():
     return names
 
 
+# Where cask apps live: the system folder and the user's own. Kept as raw
+# strings with ~ unexpanded so a test can point HOME at a temp folder; expand
+# at call time. server.py's brew uninstall quits apps in the same folders.
+APP_DIRS = ("/Applications", "~/Applications")
+
+
 def _annotate_from_receipts(packages, info, fill_basics=False):
     """Add used_by and service to every package. With fill_basics (the quick list,
     which has no brew info data) also take version, install date and
     installed_on_request from the receipt; None means it couldn't be determined."""
     services = _registered_services()
-    app_dirs = ("/Applications", os.path.expanduser("~/Applications"))
+    app_dirs = tuple(os.path.expanduser(d) for d in APP_DIRS)
     for pkg in packages:
         pkg["used_by"] = []
         if pkg["type"] == "cask" and pkg.get("apps"):
