@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlsplit
 
 from lib.associated_files import find_associated_files
 from lib.brew_scanner import (
+    APP_DIRS,
     cask_app_index,
     is_third_party_tap,
     scan_homebrew,
@@ -939,14 +940,18 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send_error(403, "Package is not in the scanned Homebrew list")
             return
         if pkg_type == "cask":
-            # Same reason as app removal: an app deleted while running keeps going
+            # Same reason as app removal: an app deleted while running keeps going.
+            # A cask can install in either APP_DIRS folder (#55): quit every one
+            # that exists. Only the base name joins, so an odd receipt value
+            # cannot point outside those folders.
             for app_name in pkg.get("apps") or []:
-                app_path = os.path.join("/Applications", app_name)
-                if os.path.exists(app_path):
-                    quit_info = quit_app(app_path)
-                    if not quit_info["ok"]:
-                        self._send_error(409, quit_info["error"])
-                        return
+                for app_dir in APP_DIRS:
+                    app_path = os.path.join(os.path.expanduser(app_dir), os.path.basename(app_name))
+                    if os.path.exists(app_path):
+                        quit_info = quit_app(app_path)
+                        if not quit_info["ok"]:
+                            self._send_error(409, quit_info["error"])
+                            return
         log.info(
             "_handle_brew_uninstall: uninstalling %s (%s, zap=%s, untap=%s)",
             pkg_name,
