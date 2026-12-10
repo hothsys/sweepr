@@ -1,0 +1,47 @@
+// Read-only checks of the Orphans tab, on seeded leftover files for an app
+// that is not installed. No test clicks Clean Up: the removal guards are
+// covered by the unit tests, not here.
+const fs = require("node:fs");
+const { test, expect } = require("../support/fixtures");
+const { ORPHAN_APP } = require("../support/fake-home");
+const { STUB_CALL_LOG } = require("../support/server");
+
+async function openOrphansTab(page) {
+  await page.goto("/");
+  await page.locator('.tab[data-tab="orphans"]').click();
+  await expect(page.locator("#appList .orphan-group").first()).toBeVisible();
+}
+
+test("lists the orphan categories", async ({ page }) => {
+  await openOrphansTab(page);
+  const groups = page.locator("#appList .orphan-group");
+  await expect(groups).toHaveCount(3);
+  for (const category of ["Caches", "Application Support", "Preferences"]) {
+    await expect(
+      page.locator("#appList .orphan-group-name", { hasText: category }),
+    ).toBeVisible();
+  }
+  await expect(page.locator("#tabCount")).toContainText("3 categories · 3 files");
+});
+
+test("opening a category shows its files", async ({ page }) => {
+  await openOrphansTab(page);
+  await page.locator(".orphan-group", { hasText: "Caches" }).click();
+  await expect(page.locator(".detail-title")).toHaveText("Caches");
+  await expect(page.locator(".detail-version")).toContainText("1 orphaned file");
+  await expect(page.locator(".file-path", { hasText: ORPHAN_APP.id }).first()).toBeVisible();
+});
+
+test("search filters the categories", async ({ page }) => {
+  await openOrphansTab(page);
+  await expect(page.locator("#appList .orphan-group")).toHaveCount(3);
+  await page.locator("#searchBox").fill("preferences");
+  await expect(page.locator("#appList .orphan-group")).toHaveCount(1);
+  await expect(page.locator("#appList .orphan-group-name")).toHaveText("Preferences");
+  await page.locator("#searchBox").fill("");
+  await expect(page.locator("#appList .orphan-group")).toHaveCount(3);
+});
+
+test("no non-read-only stub calls", async () => {
+  expect(fs.readFileSync(STUB_CALL_LOG, "utf8")).toBe("");
+});

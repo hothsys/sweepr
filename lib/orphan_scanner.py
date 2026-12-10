@@ -331,6 +331,11 @@ def _spotlight_has(bid):
     query = "kMDItemCFBundleIdentifier == '{}'c".format(bid.replace("\\", "").replace("'", ""))
     try:
         out = subprocess.run(["mdfind", query], capture_output=True, text=True, timeout=5).stdout
+    except FileNotFoundError:
+        # No Spotlight on this machine (Linux): there is no index to consult,
+        # so nothing is "installed elsewhere" by it.
+        log.debug("_spotlight_has: mdfind not installed, no Spotlight index")
+        return False
     except (OSError, subprocess.TimeoutExpired) as e:
         log.warning("_installed_elsewhere: mdfind failed for %s: %s", bid, e)
         return True  # can't confirm it's gone, so don't offer it
