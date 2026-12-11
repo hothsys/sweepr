@@ -565,7 +565,8 @@ def _autoremove():
 
 
 def _is_safe_name(name):
-    return all(c.isalnum() or c in "-_@./+" for c in name)
+    # A leading dash would reach brew as an option, not a package name
+    return not name.startswith("-") and all(c.isalnum() or c in "-_@./+" for c in name)
 
 
 def _batch_dir_sizes(paths):

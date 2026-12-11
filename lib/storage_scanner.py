@@ -51,16 +51,26 @@ def _root_paths():
     return paths
 
 
-def is_in_scope(path):
-    """True when `path` is one of the roots or lives underneath one.
+def scoped_path(path):
+    """The resolved `path` when it is one of the roots or lives underneath
+    one, else None.
 
-    Resolves symlinks first, so a symlink pointing outside the roots is rejected.
+    Resolves symlinks first, so a symlink pointing outside the roots is
+    rejected. Callers use the returned path, never the request string, so
+    what gets listed, sized, or revealed is the path that passed the check.
     """
     try:
-        resolved = str(Path(path).resolve())
+        resolved = os.path.realpath(path)
     except OSError:
-        return False
-    return any(resolved == root or resolved.startswith(root + os.sep) for root in _root_paths())
+        return None
+    if any(resolved == root or resolved.startswith(root + os.sep) for root in _root_paths()):
+        return resolved
+    return None
+
+
+def is_in_scope(path):
+    """True when `path` is one of the roots or lives underneath one."""
+    return scoped_path(path) is not None
 
 
 def list_children(path):

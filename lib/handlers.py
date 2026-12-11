@@ -5,6 +5,7 @@ import contextlib
 import json
 import mimetypes
 import os
+import re
 import subprocess
 import threading
 import time
@@ -42,7 +43,7 @@ from lib.npm_scanner import (
 from lib.orphan_scanner import scan_orphans
 from lib.scanner import calculate_dir_size, scan_applications
 from lib.sizes import disk_usage
-from lib.storage_scanner import get_roots, is_in_scope, list_children, stream_dir_sizes
+from lib.storage_scanner import get_roots, is_in_scope, list_children, scoped_path, stream_dir_sizes
 from lib.trash import (
     check_app_running,
     delete_login_items,
@@ -417,6 +418,17 @@ def _trash(paths):
     if result["success"]:
         _invalidate_storage_above(result["success"])
     return result
+
+
+def _offered_only(requested, offered):
+    """Split `requested` into (paths to act on, paths that were not offered).
+
+    The paths to act on are the scan's own strings from `offered`, not the
+    request's, so removal only ever touches paths a scan produced.
+    """
+    by_path = {p: p for p in offered}
+    unknown = [p for p in requested if p not in by_path]
+    return [by_path[p] for p in requested if p in by_path], unknown
 
 
 def _str_list(value):
@@ -803,7 +815,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                 )
                 if not f.get("protected")
             }
-        unknown = [fp for fp in file_paths if fp not in offered]
+        file_paths, unknown = _offered_only(file_paths, offered)
         if unknown:
             log.warning(
                 "_handle_trash: rejected %d path(s) not associated with '%s': %s",
@@ -956,7 +968,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             zap,
             untap,
         )
-        result = brew_uninstall(pkg_name, pkg_type, zap=zap)
+        # The scanned list's own name, not the request's (they are equal here)
+        result = brew_uninstall(pkg["name"], pkg_type, zap=zap)
         _invalidate_brew()
         if not result["success"]:
             log.error("_handle_brew_uninstall: failed for %s: %s", pkg_name, result["error"])
@@ -971,7 +984,7 @@ class RequestHandler(BaseHTTPRequestHandler):
         # Data the package kept in the home folder (~/.anylinuxfs), unless another
         # install of the same command still uses it
         leftovers = []
-        for path, commands in home_folders_for_app(pkg_name):
+        for path, commands in home_folders_for_app(pkg["name"]):
             if external_command(commands):
                 continue
             size, _ = disk_usage(path)
@@ -996,7 +1009,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send_error(400, "paths must be a non-empty list of strings")
             return
         with _offered_lock:
-            unknown = [p for p in paths if p not in _offered_brew_leftovers]
+            paths, unknown = _offered_only(paths, _offered_brew_leftovers)
         if unknown:
             log.warning("_handle_brew_leftovers_trash: rejected paths not offered: %s", unknown[:5])
             self._send_error(403, "Request includes paths that weren't offered as leftovers")
@@ -1061,7 +1074,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
 
         with _offered_lock:
-            unknown = [p for p in paths if p not in _offered_orphans]
+            paths, unknown = _offered_only(paths, _offered_orphans)
         if unknown:
             log.warning(
                 "_handle_orphan_trash: rejected %d path(s) not in the last orphan scan: %s",
@@ -1149,19 +1162,20 @@ class RequestHandler(BaseHTTPRequestHandler):
         if not norm:
             self._send_error(400, "No path provided")
             return
-        if not is_in_scope(norm):
+        resolved = scoped_path(norm)
+        if resolved is None:
             log.warning("_handle_storage_list: out of scope: %s", norm)
             self._send_error(403, "Path out of scope")
             return
 
-        listing = list_children(norm)
+        listing = list_children(resolved)
         if listing is None:
             self._send_error(403, "Directory not accessible")
             return
 
-        _ensure_storage_scan(norm)
+        _ensure_storage_scan(resolved)
         with _storage_lock:
-            c = _storage_cache.get(norm) or {}
+            c = _storage_cache.get(resolved) or {}
             sizes = dict(c.get("sizes", {}))
             complete = bool(c.get("complete"))
 
@@ -1192,11 +1206,12 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def _handle_storage_progress(self):
         norm = self._body_path()
-        if not norm or not is_in_scope(norm):
+        resolved = scoped_path(norm) if norm else None
+        if resolved is None:
             self._send_error(403, "Path out of scope")
             return
         with _storage_lock:
-            c = _storage_cache.get(norm) or {}
+            c = _storage_cache.get(resolved) or {}
             sizes = dict(c.get("sizes", {}))
             complete = bool(c.get("complete"))
         log.debug(
@@ -1206,28 +1221,37 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def _handle_storage_reveal(self):
         norm = self._body_path()
-        if not norm or not is_in_scope(norm):
+        resolved = scoped_path(norm) if norm else None
+        if resolved is None:
             self._send_error(403, "Path out of scope")
             return
-        if not Path(norm).exists():
+        if not Path(resolved).exists():
             self._send_error(404, "Path not found")
             return
-        log.info("_handle_storage_reveal: revealing %s in Finder", norm)
+        log.info("_handle_storage_reveal: revealing %s in Finder", resolved)
         try:
-            subprocess.Popen(["open", "-R", norm])
+            subprocess.Popen(["open", "-R", resolved])
             self._send_json({"revealed": True})
         except OSError as e:
-            log.error("_handle_storage_reveal: failed for %s: %s", norm, e)
+            log.error("_handle_storage_reveal: failed for %s: %s", resolved, e)
             self._send_error(500, str(e))
 
     def _serve_file(self, file_path, content_type=None):
-        if not file_path.is_file():
+        # Only files inside Sweepr's own folder are ever served; a static
+        # path that resolves outside it (traversal, symlink) is a 404
+        resolved = Path(os.path.realpath(file_path))
+        if not str(resolved).startswith(str(BASE_DIR) + os.sep):
+            self._send_error(404, "Not found")
+            return
+        if not resolved.is_file():
             self._send_error(404, "Not found")
             return
         if not content_type:
-            content_type = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
+            content_type = mimetypes.guess_type(str(resolved))[0] or "application/octet-stream"
+        if not re.fullmatch(r"[\w.+-]+/[\w.+-]+", content_type):
+            content_type = "application/octet-stream"
         try:
-            data = file_path.read_bytes()
+            data = resolved.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
