@@ -81,19 +81,20 @@ def list_children(path):
     """
     # Confined here as well as by the caller: only the scope trees are listed
     resolved = os.path.realpath(path)
-    home, applications, library = scope_trees()
-    if not (
-        resolved in (home, applications, library)
-        or resolved.startswith(home + os.sep)
-        or resolved.startswith(applications + os.sep)
-        or resolved.startswith(library + os.sep)
-    ):
-        log.warning("list_children: out of scope: %s", path)
-        return None
+    for root in scope_trees():
+        if resolved == root:
+            return _list_children(root)
+        if resolved.startswith(root + os.sep):
+            return _list_children(resolved)
+    log.warning("list_children: out of scope: %s", path)
+    return None
+
+
+def _list_children(path):
     files = []
     dirs = []
     try:
-        with os.scandir(resolved) as it:
+        with os.scandir(path) as it:
             for entry in it:
                 try:
                     is_dir = entry.is_dir(follow_symlinks=False)

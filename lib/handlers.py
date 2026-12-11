@@ -380,18 +380,18 @@ def _ensure_storage_scan(path):
     """
     # Only the scope trees are ever sized; anything else gets no scan
     resolved = os.path.realpath(path)
-    home, applications, library = scope_trees()
-    if not (
-        resolved in (home, applications, library)
-        or resolved.startswith(home + os.sep)
-        or resolved.startswith(applications + os.sep)
-        or resolved.startswith(library + os.sep)
-    ):
+    mtime = None
+    for root in scope_trees():
+        if resolved == root:
+            with contextlib.suppress(OSError):
+                mtime = os.stat(root).st_mtime
+            break
+        if resolved.startswith(root + os.sep):
+            with contextlib.suppress(OSError):
+                mtime = os.stat(resolved).st_mtime
+            break
+    else:
         return None
-    try:
-        mtime = os.stat(resolved).st_mtime
-    except OSError:
-        mtime = None
     with _storage_lock:
         cached = _storage_cache.get(path)
         if cached and cached["complete"]:
@@ -1241,16 +1241,18 @@ class RequestHandler(BaseHTTPRequestHandler):
         if resolved is None:
             self._send_error(403, "Path out of scope")
             return
-        home, applications, library = scope_trees()
-        if not (
-            resolved in (home, applications, library)
-            or resolved.startswith(home + os.sep)
-            or resolved.startswith(applications + os.sep)
-            or resolved.startswith(library + os.sep)
-        ):
+        exists = None
+        for root in scope_trees():
+            if resolved == root:
+                exists = Path(root).exists()
+                break
+            if resolved.startswith(root + os.sep):
+                exists = Path(resolved).exists()
+                break
+        if exists is None:
             self._send_error(403, "Path out of scope")
             return
-        if not Path(resolved).exists():
+        if not exists:
             self._send_error(404, "Path not found")
             return
         log.info("_handle_storage_reveal: revealing %s in Finder", resolved)
