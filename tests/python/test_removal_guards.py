@@ -1,6 +1,6 @@
 """Tests for the removal safety checks (sweepr #19).
 
-Covers the four guards in server._handle_trash (a system app, Sweepr's own launcher,
+Covers the four guards in lib.handlers._handle_trash (a system app, Sweepr's own launcher,
 an app a Homebrew cask owns, and file paths that were not offered for that app) and the
 protected-path checks in lib/trash.py. Everything runs on temporary fake folders and fake
 app bundles. The Trash call is replaced, so no real file is moved.
@@ -19,7 +19,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import server
+from lib import handlers as server
 from lib import trash
 
 
