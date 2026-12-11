@@ -42,7 +42,14 @@ from lib.npm_scanner import (
 from lib.orphan_scanner import scan_orphans
 from lib.scanner import calculate_dir_size, scan_applications
 from lib.sizes import disk_usage
-from lib.storage_scanner import get_roots, is_in_scope, list_children, scoped_path, stream_dir_sizes
+from lib.storage_scanner import (
+    get_roots,
+    is_in_scope,
+    list_children,
+    scope_trees,
+    scoped_path,
+    stream_dir_sizes,
+)
 from lib.trash import (
     check_app_running,
     delete_login_items,
@@ -371,8 +378,18 @@ def _ensure_storage_scan(path):
     finished within the last _STORAGE_TTL seconds (avoids constant rescans of
     busy directories like ~/Library).
     """
+    # Only the scope trees are ever sized; anything else gets no scan
+    resolved = os.path.realpath(path)
+    home, applications, library = scope_trees()
+    if not (
+        resolved in (home, applications, library)
+        or resolved.startswith(home + os.sep)
+        or resolved.startswith(applications + os.sep)
+        or resolved.startswith(library + os.sep)
+    ):
+        return None
     try:
-        mtime = os.stat(path).st_mtime
+        mtime = os.stat(resolved).st_mtime
     except OSError:
         mtime = None
     with _storage_lock:
@@ -1222,6 +1239,15 @@ class RequestHandler(BaseHTTPRequestHandler):
         norm = self._body_path()
         resolved = scoped_path(norm) if norm else None
         if resolved is None:
+            self._send_error(403, "Path out of scope")
+            return
+        home, applications, library = scope_trees()
+        if not (
+            resolved in (home, applications, library)
+            or resolved.startswith(home + os.sep)
+            or resolved.startswith(applications + os.sep)
+            or resolved.startswith(library + os.sep)
+        ):
             self._send_error(403, "Path out of scope")
             return
         if not Path(resolved).exists():

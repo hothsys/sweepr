@@ -39,6 +39,11 @@ def get_roots():
     return roots
 
 
+def scope_trees():
+    """The trees the storage roots live in: home, /Applications, /Library."""
+    return (os.path.realpath(HOME), "/Applications", "/Library")
+
+
 def scoped_path(path):
     """The resolved `path` when it is one of the roots or lives underneath
     one, else None.
@@ -55,7 +60,7 @@ def scoped_path(path):
         resolved = os.path.realpath(path)
     except OSError:
         return None
-    for root in (os.path.realpath(HOME), "/Applications", "/Library"):
+    for root in scope_trees():
         if os.path.isdir(root) and (resolved == root or resolved.startswith(root + os.sep)):
             return resolved
     return None
@@ -74,10 +79,21 @@ def list_children(path):
     entries so we never follow them into other trees. Returns None when the
     directory itself cannot be read.
     """
+    # Confined here as well as by the caller: only the scope trees are listed
+    resolved = os.path.realpath(path)
+    home, applications, library = scope_trees()
+    if not (
+        resolved in (home, applications, library)
+        or resolved.startswith(home + os.sep)
+        or resolved.startswith(applications + os.sep)
+        or resolved.startswith(library + os.sep)
+    ):
+        log.warning("list_children: out of scope: %s", path)
+        return None
     files = []
     dirs = []
     try:
-        with os.scandir(path) as it:
+        with os.scandir(resolved) as it:
             for entry in it:
                 try:
                     is_dir = entry.is_dir(follow_symlinks=False)
