@@ -5,7 +5,6 @@ import contextlib
 import json
 import mimetypes
 import os
-import re
 import subprocess
 import threading
 import time
@@ -1239,19 +1238,22 @@ class RequestHandler(BaseHTTPRequestHandler):
     def _serve_file(self, file_path, content_type=None):
         # Only files inside Sweepr's own folder are ever served; a static
         # path that resolves outside it (traversal, symlink) is a 404
-        resolved = Path(os.path.realpath(file_path))
-        if not str(resolved).startswith(str(BASE_DIR) + os.sep):
+        resolved = os.path.realpath(file_path)
+        if not resolved.startswith(str(BASE_DIR) + os.sep):
             self._send_error(404, "Not found")
             return
-        if not resolved.is_file():
+        if not Path(resolved).is_file():
             self._send_error(404, "Not found")
             return
         if not content_type:
-            content_type = mimetypes.guess_type(str(resolved))[0] or "application/octet-stream"
-        if not re.fullmatch(r"[\w.+-]+/[\w.+-]+", content_type):
+            content_type = mimetypes.guess_type(resolved)[0] or "application/octet-stream"
+        # A header value never carries CR or LF, whatever the file name held
+        content_type = content_type.replace("\r", "").replace("\n", "")
+        kind, _, subtype = content_type.partition("/")
+        if not kind or not subtype or not all(c.isalnum() or c in ".+-" for c in kind + subtype):
             content_type = "application/octet-stream"
         try:
-            data = resolved.read_bytes()
+            data = Path(resolved).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))

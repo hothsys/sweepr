@@ -63,8 +63,9 @@ def scoped_path(path):
         resolved = os.path.realpath(path)
     except OSError:
         return None
-    if any(resolved == root or resolved.startswith(root + os.sep) for root in _root_paths()):
-        return resolved
+    for root in _root_paths():
+        if resolved == root or resolved.startswith(root + os.sep):
+            return resolved
     return None
 
 
