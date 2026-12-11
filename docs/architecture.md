@@ -25,9 +25,10 @@ Each module is single-purpose and has no framework dependencies.
 | `storage_scanner.py` | Lazily size directories with streaming `du`, list children, guard scope |
 | `icons.py` | Extract a PNG icon from each app's `.icns` (falling back to `sips`), with a bounded in-memory cache keyed by app path |
 | `trash.py` | Move paths to `~/.Trash`, detect and quit running apps, find and remove their Login Items, guard protected paths |
+| `handlers.py` | HTTP request routing and endpoint handlers, with the caches and offered-paths state they share |
 | `log.py` | Rotating file logger shared by every module |
 
-`server.py` wires these together: it owns the request routing, in-memory caches, background warmup threads, and the single-instance PID lock.
+`lib/handlers.py` wires these together: it owns the request routing and in-memory caches. `server.py` is startup only: the single-instance PID lock, background warmup threads, and `main()`.
 
 ## Frontend modules (`static/js/`)
 
@@ -85,7 +86,7 @@ The `{id}` for an app is normally its bundle identifier. When two apps share a b
 
 ## Request handling
 
-`RequestHandler` in `server.py` checks every request before routing it:
+`RequestHandler` in `lib/handlers.py` checks every request before routing it:
 
 - **Host.** Every GET and POST must carry a `Host` of `localhost:47836`, `127.0.0.1:47836` or `[::1]:47836`, otherwise it gets a 403. This blocks DNS rebinding.
 - **Origin and Content-Type (POST only).** A POST with an `Origin` header outside those three hosts gets a 403; a missing `Origin` is allowed, since browsers always send one on POST. The `Content-Type` must be `application/json` or the request gets a 415.

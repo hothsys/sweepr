@@ -1,6 +1,6 @@
 # Application scanning
 
-How Sweepr discovers installed applications and populates the Applications tab. The logic lives in `lib/scanner.py`, orchestrated by `get_apps()` in `server.py`.
+How Sweepr discovers installed applications and populates the Applications tab. The logic lives in `lib/scanner.py`, orchestrated by `get_apps()` in `lib/handlers.py`.
 
 ## Where it looks
 
@@ -37,7 +37,7 @@ The "App version date" label is deliberate. macOS creation dates often reflect t
 Directory sizes are the slow part of a scan, so they are computed off the critical path:
 
 1. The initial scan returns with `size` set to `0` for every app bundle (web shortcuts and leftover folders carry a quick size from the scan), so the list renders immediately.
-2. `server.py` starts a background `ThreadPoolExecutor` (`_compute_sizes_background`, four workers) that walks each entry and records its size with `calculate_dir_size`. Sizes come from `disk_usage` in `lib/sizes.py`: on-disk usage like `du` (allocated blocks), with symlinks not followed and hard links counted once.
+2. `lib/handlers.py` starts a background `ThreadPoolExecutor` (`_compute_sizes_background`, four workers) that walks each entry and records its size with `calculate_dir_size`. Sizes come from `disk_usage` in `lib/sizes.py`: on-disk usage like `du` (allocated blocks), with symlinks not followed and hard links counted once.
 3. The frontend polls `/api/apps/sizes`, filling in each size cell as it lands, and stops when the server reports `complete`.
 
 ## Caching and warmup
