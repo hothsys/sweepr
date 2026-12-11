@@ -39,18 +39,6 @@ def get_roots():
     return roots
 
 
-def _root_paths():
-    # Recomputed per call (a handful of stats): a root created after startup, such
-    # as ~/Developer, must be in scope as soon as get_roots() starts listing it
-    paths = []
-    for _, path, _emoji in _ROOT_DEFS:
-        p = Path(path)
-        if p.is_dir():
-            with contextlib.suppress(OSError):
-                paths.append(str(p.resolve()))
-    return paths
-
-
 def scoped_path(path):
     """The resolved `path` when it is one of the roots or lives underneath
     one, else None.
@@ -58,13 +46,17 @@ def scoped_path(path):
     Resolves symlinks first, so a symlink pointing outside the roots is
     rejected. Callers use the returned path, never the request string, so
     what gets listed, sized, or revealed is the path that passed the check.
+
+    The roots in _ROOT_DEFS are the home folder and folders inside it, plus
+    /Applications and /Library, so those three trees are the whole scope.
+    Keep this in step if a root outside them is ever added.
     """
     try:
         resolved = os.path.realpath(path)
     except OSError:
         return None
-    for root in _root_paths():
-        if resolved == root or resolved.startswith(root + os.sep):
+    for root in (os.path.realpath(HOME), "/Applications", "/Library"):
+        if os.path.isdir(root) and (resolved == root or resolved.startswith(root + os.sep)):
             return resolved
     return None
 

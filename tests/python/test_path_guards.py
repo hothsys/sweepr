@@ -31,7 +31,7 @@ class ScopedPathTest(unittest.TestCase):
         (self.root / "sub").mkdir(parents=True)
         self.outside = Path(self.tmp.name) / "outside"
         self.outside.mkdir()
-        defs = mock.patch.object(storage_scanner, "_ROOT_DEFS", [("Root", str(self.root), "")])
+        defs = mock.patch.object(storage_scanner, "HOME", self.root)
         defs.start()
         self.addCleanup(defs.stop)
 
