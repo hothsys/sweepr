@@ -17,7 +17,30 @@ async function fetchNpm(refresh) {
     showToast(`Could not load npm packages: ${e.message}`, "error");
     return;
   }
-  if (gen === fetchGeneration && currentTab === "npm") renderNpmList();
+  if (gen === fetchGeneration && currentTab === "npm") {
+    const lost = syncNpmSelection();
+    renderNpmList();
+    if (lost) showNpmDetailEmpty();
+  }
+}
+
+// The list is the truth: a package that vanished from it (uninstalled
+// elsewhere, a stale scan) cannot stay selected or keep looking removable.
+// Returns true when the selection was lost. A surviving selection is re-pointed
+// at the fresh entry so the detail panel picks up new scan data.
+function syncNpmSelection() {
+  if (!selectedNpm) return false;
+  const fresh = npmPackages.find((p) => p.name === selectedNpm.name);
+  if (fresh) {
+    selectedNpm = fresh;
+    return false;
+  }
+  selectedNpm = null;
+  return true;
+}
+
+function showNpmDetailEmpty() {
+  detailPanel.innerHTML = '<div class="detail-empty">Select a package to view details</div>';
 }
 
 function getFilteredNpm() {
@@ -122,7 +145,30 @@ async function doNpmUninstall() {
     }
     await fetchNpm(true);
   } catch (e) {
-    showToast(`Uninstall failed: ${e.message}`, "error");
+    if (e.response?.code === "npm_selection_stale") {
+      // Same contract as the Homebrew tab: reload the list first so the screen
+      // is honest, then explain. Nothing is retried on its own; a still-listed
+      // package takes a fresh confirmation.
+      await fetchNpm(true);
+      const modal = openModal(`
+        <h3>${e.response.listed ? "Package list changed" : "No longer listed"}</h3>
+        <p>${
+          e.response.listed
+            ? "The list was out of date, so nothing was uninstalled. It has been refreshed. Review it, then confirm the uninstall again."
+            : `npm no longer lists <strong>${escHtml(pkg.name)}</strong>. Nothing was uninstalled. The list has been refreshed.`
+        }</p>
+        <div class="modal-actions">
+          <button class="btn-confirm" onclick="this.closest('.modal-overlay').remove()">OK</button>
+        </div>
+      `);
+      if (!modal)
+        showToast(
+          "Nothing was uninstalled: the package list was out of date and has been refreshed",
+          "error",
+        );
+    } else {
+      showToast(`Uninstall failed: ${e.message}`, "error");
+    }
     if (btn?.isConnected) {
       btn.disabled = false;
       btn.textContent = "Uninstall";

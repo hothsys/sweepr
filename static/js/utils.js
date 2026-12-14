@@ -17,7 +17,11 @@ async function fetchJson(url, options) {
   try {
     data = await resp.json();
   } catch {}
-  if (!resp.ok) throw new Error(data?.error || `Request failed (${resp.status})`);
+  if (!resp.ok) {
+    const error = new Error(data?.error || `Request failed (${resp.status})`);
+    error.response = data;
+    throw error;
+  }
   return data;
 }
 
