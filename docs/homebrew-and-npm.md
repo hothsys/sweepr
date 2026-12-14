@@ -52,7 +52,7 @@ If a cask's app was dragged to the Trash, Homebrew still lists the cask, and `br
 
 ### Uninstall
 
-`POST /api/npm/{name}/uninstall` runs `npm uninstall -g {name}` (60 s timeout), with the same safe-name validation, and only for packages in the scanned list (403 otherwise; a failed uninstall is a 500). The npm cache is invalidated afterward. Core toolchain packages (`npm`, `corepack`, listed in `PROTECTED_PACKAGES` in `lib/npm_scanner.py`) ship with Node.js and can't be removed: they're marked `protected`, the UI shows a "Node.js" badge and disables the button, and the server refuses the request with a 403. Uninstalling npm with npm would leave no npm to reinstall it with.
+`POST /api/npm/{name}/uninstall` runs `npm uninstall -g {name}` (60 s timeout), with the same safe-name validation, and only for packages in the scanned list. A request for anything else triggers a fresh read-only scan, then a 409 with `npm_selection_stale` and whether the fresh scan still lists the package (the npm cache is dropped after every uninstall attempt while the UI keeps its copy, so a visible entry can be stale): the UI reloads its list and asks for a new confirmation instead of retrying or loosening the check. A failed uninstall is a 500. The npm cache is invalidated afterward. Core toolchain packages (`npm`, `corepack`, listed in `PROTECTED_PACKAGES` in `lib/npm_scanner.py`) ship with Node.js and can't be removed: they're marked `protected`, the UI shows a "Node.js" badge and disables the button, and the server refuses the request with a 403. Uninstalling npm with npm would leave no npm to reinstall it with.
 
 ## PATH note
 
