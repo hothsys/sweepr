@@ -17,7 +17,11 @@ async function fetchJson(url, options) {
   try {
     data = await resp.json();
   } catch {}
-  if (!resp.ok) throw new Error(data?.error || `Request failed (${resp.status})`);
+  if (!resp.ok) {
+    const error = new Error(data?.error || `Request failed (${resp.status})`);
+    error.response = data;
+    throw error;
+  }
   return data;
 }
 
@@ -122,6 +126,14 @@ function trashNotes(paths) {
     );
   }
   return notes.length ? `<p class="modal-note">${notes.join("<br>")}</p>` : "";
+}
+
+// Removing an app from the system Applications folder can make macOS ask to let
+// the program Sweepr runs in (like a terminal) control Finder. The prompt names
+// that program, not Sweepr or the app being removed, so warn ahead of time.
+function finderPromptNote(appPath) {
+  if (!appPath.startsWith("/Applications/")) return "";
+  return `<p class="modal-note">macOS may ask to let the program you started Sweepr from (like your terminal) control Finder. That prompt is part of this removal; it names that program because Sweepr runs inside it.</p>`;
 }
 
 // Safe in text and in quoted attributes (quotes are escaped too)

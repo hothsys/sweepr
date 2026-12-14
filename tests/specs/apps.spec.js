@@ -47,6 +47,14 @@ test("sort by name orders the list", async ({ page }) => {
   expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
 });
 
+test("the Finder prompt note only applies to the system Applications folder", async ({ page }) => {
+  await page.goto("/");
+  const note = await page.evaluate(() => finderPromptNote("/Applications/Hand Mirror.app"));
+  expect(note).toContain("control Finder");
+  expect(note).toContain("terminal");
+  expect(await page.evaluate(() => finderPromptNote("/Users/fake/Applications/Pine Notes.app"))).toBe("");
+});
+
 test("storage view opens and returns", async ({ page }) => {
   await page.goto("/");
   await page.locator("#analyzeStorageBtn").click();
