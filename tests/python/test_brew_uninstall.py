@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
@@ -115,11 +116,39 @@ class BrewUninstallQuitTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(self.quit_calls, [str(self.user_apps / "Firefox.app")])
 
-    def test_a_package_outside_the_scanned_list_is_rejected(self):
-        handler = FakeHandler({"name": "notepad", "type": "cask"})
-        handler._handle_brew_uninstall("notepad")
-        self.assertEqual(handler.sent[0][0], 403)
+    def test_a_package_gone_from_a_fresh_scan_asks_for_a_new_confirmation(self):
+        removed = mock.Mock(return_value={"success": True})
+        with ExitStack() as stack:
+            rescan = stack.enter_context(mock.patch.object(server, "get_brew", return_value=[]))
+            stack.enter_context(mock.patch.object(server, "brew_uninstall", removed))
+            handler = FakeHandler({"name": "notepad", "type": "cask"})
+            handler._handle_brew_uninstall("notepad")
+        self.assertEqual(len(handler.sent), 1)
+        status, data = handler.sent[0]
+        self.assertEqual(status, 409)
+        self.assertEqual(data["code"], "brew_selection_stale")
+        self.assertFalse(data["listed"])
+        rescan.assert_called_once_with(force_refresh=True)
+        removed.assert_not_called()
         self.assertEqual(self.quit_calls, [])
+
+    def test_a_still_listed_package_is_not_retried_without_a_new_confirmation(self):
+        # The cache can be empty right after another uninstall attempt while the
+        # package is really still installed. The fresh scan sees it, but the
+        # user re-confirms against the refreshed list: no automatic retry.
+        fresh = [{"name": "firefox", "type": "cask", "apps": [], "tap": None}]
+        removed = mock.Mock(return_value={"success": True})
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(server, "_brew_cache", []))
+            stack.enter_context(mock.patch.object(server, "get_brew", return_value=fresh))
+            stack.enter_context(mock.patch.object(server, "brew_uninstall", removed))
+            handler = FakeHandler({"name": "firefox", "type": "cask"})
+            handler._handle_brew_uninstall("firefox")
+        status, data = handler.sent[0]
+        self.assertEqual(status, 409)
+        self.assertEqual(data["code"], "brew_selection_stale")
+        self.assertTrue(data["listed"])
+        removed.assert_not_called()
 
 
 if __name__ == "__main__":

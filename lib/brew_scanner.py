@@ -1,6 +1,7 @@
 import json
 import os
 import re as _re
+import shlex
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -493,6 +494,35 @@ def untap_if_unused(tap):
     return True, ""
 
 
+def package_install_status(name, pkg_type):
+    """Check Homebrew's fresh inventory, without removing anything."""
+    if not name or not _is_safe_name(name) or pkg_type not in ("cask", "formula"):
+        return "unknown"
+    kind = "--cask" if pkg_type == "cask" else "--formula"
+    try:
+        result = subprocess.run(
+            ["brew", "list", kind, "--full-name"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            stdin=subprocess.DEVNULL,
+            env=_BREW_ENV,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return "unknown"
+    if result.returncode != 0:
+        return "unknown"
+    names = result.stdout.split()
+    if any(not _is_safe_name(item) for item in names):
+        return "unknown"
+    if name in names or any(item.rsplit("/", 1)[-1] == name for item in names):
+        return "installed"
+    # If brew only reports an unqualified name, its tap cannot be confirmed.
+    if "/" in name and name.rsplit("/", 1)[-1] in names:
+        return "unknown"
+    return "not_listed"
+
+
 def uninstall_package(name, pkg_type, zap=False):
     if not name or not _is_safe_name(name):
         log.warning("uninstall_package: rejected invalid name %r", name)
@@ -527,6 +557,26 @@ def uninstall_package(name, pkg_type, zap=False):
             return {"success": True, "output": result.stdout.strip(), "autoremoved": removed}
         err = result.stderr.strip() or "Unknown error"
         log.error("uninstall_package: failed for %s: %s", name, err)
+        sudo_needs_input = any(
+            line.strip()
+            .lower()
+            .startswith(
+                (
+                    "sudo: a password is required",
+                    "sudo: a terminal is required to read the password",
+                    "sudo: no tty present and no askpass program specified",
+                )
+            )
+            for line in err.splitlines()
+        )
+        if sudo_needs_input:
+            kind = "--cask" if pkg_type == "cask" else "--formula"
+            return {
+                "success": False,
+                "code": "brew_admin_required",
+                "error": "Homebrew needs administrator approval to uninstall this package.",
+                "terminal_command": f"HOMEBREW_NO_AUTOREMOVE=1 brew uninstall {kind} {shlex.quote(name)}",
+            }
         return {"success": False, "error": err}
     except subprocess.TimeoutExpired:
         log.error("uninstall_package: timed out uninstalling %s", name)

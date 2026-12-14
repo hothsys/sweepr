@@ -427,6 +427,7 @@ function confirmTrash() {
       <h3>Move to Trash?</h3>
       <p>${warning}This will move <strong>${escHtml(selectedApp.name)}</strong>${fileCount ? ` and ${fileCount} associated file${fileCount !== 1 ? "s" : ""}` : ""} to the Trash. You can recover them from the Trash if needed.</p>
       ${trashNotes(selected.paths)}
+      ${finderPromptNote(selectedApp.path)}
       <div class="modal-actions">
         <button class="btn-cancel" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
         <button class="btn-confirm" onclick="doTrash()">Move to Trash</button>
@@ -487,7 +488,7 @@ async function doBrewAppUninstall() {
     if (currentTab === "apps") renderAppList();
     _brewPromise = null; // the Homebrew tab's list is out of date now
   } catch (e) {
-    showToast(`Uninstall failed: ${e.message}`, "error");
+    await showBrewUninstallError(e, app.brew_cask, "cask");
     if (btn?.isConnected) {
       btn.disabled = false;
       btn.textContent = "Uninstall with Homebrew";
