@@ -11,13 +11,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from lib.associated_files import find_associated_files
 from lib.brew_scanner import (
     APP_DIRS,
     cask_app_index,
     is_third_party_tap,
+    package_install_status,
     scan_homebrew,
     scan_homebrew_quick,
     suggested_fix,
@@ -633,6 +634,11 @@ class RequestHandler(BaseHTTPRequestHandler):
             packages = get_brew(force_refresh=True)
             log.info("GET /api/brew/refresh → %d packages", len(packages))
             self._send_json({"packages": packages})
+        elif path == "/api/brew/install-status":
+            query = parse_qs(urlsplit(self.path).query)
+            name = query.get("name", [""])[0]
+            pkg_type = query.get("type", [""])[0]
+            self._send_json({"state": package_install_status(name, pkg_type)})
         elif path == "/api/brew/status":
             self._send_json(
                 {
@@ -957,12 +963,37 @@ class RequestHandler(BaseHTTPRequestHandler):
                 None,
             )
         if not pkg:
+            # The list the UI showed can be stale: every uninstall attempt drops
+            # the cache while the UI keeps its copy. Rescan (read-only) so the
+            # answer reflects now, then refuse: the user re-confirms against the
+            # refreshed list. Nothing is retried and the name/type check is not
+            # loosened.
             log.warning(
-                "_handle_brew_uninstall: rejected %s (%s), not in the scanned list",
+                "_handle_brew_uninstall: %s (%s) not in the scanned list, rescanning",
                 pkg_name,
                 pkg_type,
             )
-            self._send_error(403, "Package is not in the scanned Homebrew list")
+            fresh = get_brew(force_refresh=True)
+            listed = any(p["name"] == pkg_name and p["type"] == pkg_type for p in fresh)
+            log.warning(
+                "_handle_brew_uninstall: fresh scan %s %s (%s); asking for a new confirmation",
+                "still lists" if listed else "does not list",
+                pkg_name,
+                pkg_type,
+            )
+            self._send_json(
+                {
+                    "success": False,
+                    "code": "brew_selection_stale",
+                    "listed": listed,
+                    "error": (
+                        "The package list changed; nothing was uninstalled"
+                        if listed
+                        else "Package is not in the current Homebrew list"
+                    ),
+                },
+                409,
+            )
             return
         if pkg_type == "cask":
             # Same reason as app removal: an app deleted while running keeps going.
@@ -989,7 +1020,10 @@ class RequestHandler(BaseHTTPRequestHandler):
         _invalidate_brew()
         if not result["success"]:
             log.error("_handle_brew_uninstall: failed for %s: %s", pkg_name, result["error"])
-            self._send_error(500, result["error"])
+            if result.get("code") == "brew_admin_required":
+                self._send_json(result, 409)
+            else:
+                self._send_error(500, result["error"])
             return
         log.info("_handle_brew_uninstall: success for %s", pkg_name)
 

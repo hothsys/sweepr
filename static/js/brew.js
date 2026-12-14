@@ -20,7 +20,11 @@ async function fetchBrew(refresh) {
     showToast(`Could not load Homebrew packages: ${e.message}`, "error");
     return;
   }
-  if (gen === fetchGeneration && currentTab === "brew") renderBrewList();
+  if (gen === fetchGeneration && currentTab === "brew") {
+    const lost = syncBrewSelection();
+    renderBrewList();
+    if (lost) showBrewDetailEmpty();
+  }
   pollBrewDetails();
 }
 
@@ -59,11 +63,11 @@ async function _pollBrewTick(token, failures) {
   _brew_detailed_local = true;
   _brewError = status.error ? { message: status.error, command: status.fix_command } : null;
   setLoading("brew", false);
-  if (selectedBrew)
-    selectedBrew = brewPackages.find((p) => brewKey(p) === brewKey(selectedBrew)) || null;
+  const lost = syncBrewSelection();
   if (currentTab === "brew") {
     renderBrewList();
     if (selectedBrew) renderBrewDetail();
+    else if (lost) showBrewDetailEmpty();
   }
 }
 
@@ -153,6 +157,25 @@ async function copyBrewFix() {
 // A formula and a cask can share a name, so identify packages by both
 function brewKey(pkg) {
   return `${pkg.type}:${pkg.name}`;
+}
+
+// The list is the truth: a package that vanished from it (uninstalled
+// elsewhere, a stale scan) cannot stay selected or keep looking removable.
+// Returns true when the selection was lost. A surviving selection is re-pointed
+// at the fresh entry so the detail panel picks up new scan data.
+function syncBrewSelection() {
+  if (!selectedBrew) return false;
+  const fresh = brewPackages.find((p) => brewKey(p) === brewKey(selectedBrew));
+  if (fresh) {
+    selectedBrew = fresh;
+    return false;
+  }
+  selectedBrew = null;
+  return true;
+}
+
+function showBrewDetailEmpty() {
+  detailPanel.innerHTML = '<div class="detail-empty">Select a package to view details</div>';
 }
 
 function selectBrew(key) {
@@ -265,6 +288,69 @@ async function runBrewUninstall(name, type, options) {
   return result;
 }
 
+async function showBrewUninstallError(error, name, type) {
+  const response = error.response;
+  if (response?.code === "brew_selection_stale") {
+    // The list the choice came from was stale. Reload it first so the screen is
+    // honest, then explain. Nothing is retried on its own; a still-listed
+    // package takes a fresh confirmation.
+    await fetchBrew(true);
+    const modal = openModal(`
+      <h3>${response.listed ? "Package list changed" : "No longer listed"}</h3>
+      <p>${
+        response.listed
+          ? "The list was out of date, so nothing was uninstalled. It has been refreshed. Review it, then confirm the uninstall again."
+          : `Homebrew no longer lists <strong>${escHtml(name)}</strong>. Nothing was uninstalled. The list has been refreshed.`
+      }</p>
+      <div class="modal-actions">
+        <button class="btn-confirm" onclick="this.closest('.modal-overlay').remove()">OK</button>
+      </div>
+    `);
+    if (!modal)
+      showToast(
+        "Nothing was uninstalled: the package list was out of date and has been refreshed",
+        "error",
+      );
+    return;
+  }
+  if (response?.code === "brew_admin_required" && typeof response.terminal_command === "string") {
+    const modal = openModal(`
+      <h3>Administrator approval needed</h3>
+      <p>Sweepr couldn't finish the uninstall. Homebrew may have made some changes before it stopped.</p>
+      <p>Check the package status before trying again. If Homebrew still lists it and no app or mounted drive needs it, you can choose to run this command in Terminal and approve the macOS prompt. Then check the status again.</p>
+      <p><code>${escHtml(response.terminal_command)}</code></p>
+      <p>This command targets the selected package only. It skips automatic dependency cleanup and does not use Zap.</p>
+      <p class="brew-handoff-status" role="status">Current status: not checked.</p>
+      <div class="modal-actions">
+        <button class="btn-cancel" onclick="this.closest('.modal-overlay').remove()">Close</button>
+        <button class="btn-refresh brew-check-status">Check status</button>
+      </div>
+    `);
+    if (modal) {
+      const output = modal.querySelector(".brew-handoff-status");
+      const button = modal.querySelector(".brew-check-status");
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        output.textContent = "Checking Homebrew…";
+        try {
+          const query = new URLSearchParams({ name, type });
+          const { state } = await fetchJson(`/api/brew/install-status?${query}`);
+          if (state === "installed") output.textContent = "Homebrew still lists this package.";
+          else if (state === "not_listed") {
+            output.textContent = "Homebrew no longer lists this package. System files may remain.";
+          } else output.textContent = "Couldn't verify whether Homebrew still lists this package.";
+        } catch {
+          output.textContent = "Couldn't verify whether Homebrew still lists this package.";
+        } finally {
+          button.disabled = false;
+        }
+      });
+      return;
+    }
+  }
+  showToast(`Uninstall failed: ${error.message}`, "error");
+}
+
 // Data the package left in the home folder (~/.anylinuxfs): offer it for the Trash
 function showBrewLeftovers(name, leftovers) {
   const rows = leftovers
@@ -327,7 +413,7 @@ async function doBrewUninstall() {
     }
     await fetchBrew(true);
   } catch (e) {
-    showToast(`Uninstall failed: ${e.message}`, "error");
+    await showBrewUninstallError(e, pkg.name, pkg.type);
     if (btn?.isConnected) {
       btn.disabled = false;
       btn.textContent = "Uninstall";

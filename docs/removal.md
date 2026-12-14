@@ -22,7 +22,7 @@ Renaming into `~/.Trash` is fast and, crucially, does not trigger a macOS authen
 
 ### Finder fallback
 
-If the rename fails (permission, protection, another volume), Sweepr falls back to asking Finder to trash the file via `osascript` (`_trash_via_osascript`, 30 s timeout). The only exception is the protected app container described above. This handles the occasional file that needs Finder's privileges, at the cost of being slower.
+If the rename fails (permission, protection, another volume), Sweepr falls back to asking Finder to trash the file via `osascript` (`_trash_via_osascript`, 30 s timeout). The only exception is the protected app container described above. This handles the occasional file that needs Finder's privileges, at the cost of being slower. The first time, macOS shows an automation consent prompt for it, naming the program that started Sweepr (a terminal, when Sweepr runs in one) rather than Sweepr or the app being removed. The Move to Trash confirmation notes this for apps in `/Applications`, where the fallback is most likely, so the prompt doesn't look unrelated.
 
 Symlinks never go to Finder. Its `as alias` coercion follows the link: it fails with "Can't make file ... into type alias" (-1700) when the target is gone, which is the usual case for a leftover command like `/usr/local/bin/ollama`, and would act on the target instead of the link when it isn't. A refused symlink is instead moved into `~/.Trash` with administrator rights (`_trash_link_with_admin`: `mv -n` then `chown -h` back to you, so emptying the Trash needs no password). macOS shows its own password prompt; cancelling it reports "Cancelled" and leaves the link where it was.
 
