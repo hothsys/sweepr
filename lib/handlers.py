@@ -1048,8 +1048,31 @@ class RequestHandler(BaseHTTPRequestHandler):
         with _npm_lock:
             listed = any(p["name"] == pkg_name for p in (_npm_cache or []))
         if not listed:
-            log.warning("_handle_npm_uninstall: rejected %s, not in the scanned list", pkg_name)
-            self._send_error(403, "Package is not in the scanned npm list")
+            # Same stale-list gap as the Homebrew tab: every uninstall attempt
+            # drops the cache while the UI keeps its copy. Rescan (read-only) so
+            # the answer reflects now, then refuse: the user re-confirms against
+            # the refreshed list. No retry, no loosened name check.
+            log.warning("_handle_npm_uninstall: %s not in the scanned list, rescanning", pkg_name)
+            fresh = get_npm(force_refresh=True)
+            still_listed = any(p["name"] == pkg_name for p in fresh)
+            log.warning(
+                "_handle_npm_uninstall: fresh scan %s %s; asking for a new confirmation",
+                "still lists" if still_listed else "does not list",
+                pkg_name,
+            )
+            self._send_json(
+                {
+                    "success": False,
+                    "code": "npm_selection_stale",
+                    "listed": still_listed,
+                    "error": (
+                        "The package list changed; nothing was uninstalled"
+                        if still_listed
+                        else "Package is not in the current npm list"
+                    ),
+                },
+                409,
+            )
             return
         log.info("_handle_npm_uninstall: uninstalling %s", pkg_name)
         result = npm_uninstall(pkg_name)
