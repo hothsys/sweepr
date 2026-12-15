@@ -20,12 +20,12 @@ APP_TITLE="Sweepr"
 running_pid() {
   [[ -f "$PID_FILE" ]] || return 1
   local pid
-  pid="$(cat "$PID_FILE")"
-  if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+  # Strict identity: the process must run this folder's server.py. A live
+  # but unrelated or uncertain PID is stale and is never signaled.
+  if pid="$(python3 "$APP_DIR/lib/pid_identity.py" check "$PID_FILE" "$APP_DIR/server.py" 2>/dev/null)"; then
     echo "$pid"
     return 0
   fi
-  # Stale PID file from a crash or reboot
   rm -f "$PID_FILE" "$PORT_FILE"
   return 1
 }
@@ -61,7 +61,14 @@ start() {
   echo "Starting $APP_TITLE on port $port (log: ${LOG_FILE#"$APP_DIR"/})..."
   export SWEEPR_PORT="$port"
   nohup python3 -u "$APP_DIR/server.py" >"$LOG_FILE" 2>&1 &
-  echo $! >"$PID_FILE"
+  local started_pid=$!
+  local start_id
+  start_id="$(python3 "$APP_DIR/lib/pid_identity.py" start "$started_pid" 2>/dev/null || true)"
+  if [[ -n "$start_id" ]]; then
+    echo "$started_pid $start_id" >"$PID_FILE"
+  else
+    echo "$started_pid" >"$PID_FILE"
+  fi
   echo "$port" >"$PORT_FILE"
 
   # Wait for the server to start listening (up to 10 minutes; the first run
@@ -69,7 +76,7 @@ start() {
   local started=$SECONDS
   for _ in $(seq 1 2400); do
     if port_in_use "$port"; then
-      echo "$APP_TITLE started in $((SECONDS - started)) s (PID $(cat "$PID_FILE")) at http://localhost:$port"
+      echo "$APP_TITLE started in $((SECONDS - started)) s (PID $started_pid) at http://localhost:$port"
       return 0
     fi
     if ! running_pid >/dev/null; then
@@ -95,7 +102,8 @@ stop() {
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.25
   done
-  if kill -0 "$pid" 2>/dev/null; then
+  # Re-check identity immediately before escalating to SIGKILL.
+  if kill -0 "$pid" 2>/dev/null && running_pid >/dev/null; then
     echo "Server did not exit cleanly; forcing it."
     kill -9 "$pid"
   fi

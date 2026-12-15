@@ -20,14 +20,16 @@ from lib.handlers import (
     get_npm,
 )
 from lib.log import log
+from lib.pid_identity import process_start, verified_pid
 
 BIND_HOST = "localhost"
 PID_FILE = "/tmp/sweepr.pid"
 
 
 def write_pid():
+    start = process_start(os.getpid())
     with open(PID_FILE, "w") as f:
-        f.write(str(os.getpid()))
+        f.write(f"{os.getpid()} {start}" if start else str(os.getpid()))
 
 
 def cleanup_pid():
@@ -38,13 +40,12 @@ def cleanup_pid():
 def check_already_running():
     if not os.path.exists(PID_FILE):
         return False
-    try:
-        with open(PID_FILE) as f:
-            pid = int(f.read().strip())
-        os.kill(pid, 0)
+    server_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.py")
+    if verified_pid(PID_FILE, server_path) is not None:
         return True
-    except (ValueError, ProcessLookupError, PermissionError, OSError):
-        return False
+    # Stale or unrelated PID: remove the file, never signal the process.
+    cleanup_pid()
+    return False
 
 
 def main():
