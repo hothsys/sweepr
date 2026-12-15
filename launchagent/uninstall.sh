@@ -19,7 +19,8 @@ fi
 # Stop server process
 if [ -f "$PID_FILE" ]; then
     # Strict identity: only signal a process verified as this Sweepr server.
-    if PID=$(python3 "$SCRIPT_DIR/lib/pid_identity.py" check "$PID_FILE" "$SCRIPT_DIR/server.py" 2>/dev/null); then
+    if IDENTITY=$(python3 "$SCRIPT_DIR/lib/pid_identity.py" check "$PID_FILE" "$SCRIPT_DIR/server.py" 2>/dev/null); then
+        PID="${IDENTITY%% *}"
         kill "$PID" 2>/dev/null || true
         echo "  Server process stopped (PID $PID)."
     fi

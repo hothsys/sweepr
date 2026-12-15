@@ -17,17 +17,25 @@ LOG_FILE="$APP_DIR/.server.log"
 DEFAULT_PORT=47836
 APP_TITLE="Sweepr"
 
-running_pid() {
+running_identity() {
   [[ -f "$PID_FILE" ]] || return 1
-  local pid
+  local identity
   # Strict identity: the process must run this folder's server.py. A live
-  # but unrelated or uncertain PID is stale and is never signaled.
-  if pid="$(python3 "$APP_DIR/lib/pid_identity.py" check "$PID_FILE" "$APP_DIR/server.py" 2>/dev/null)"; then
-    echo "$pid"
+  # but unrelated or uncertain PID is stale and is never signaled. Prints
+  # "PID START_IDENTIFIER" so stop can bind escalation and cleanup to
+  # this original identity instead of re-reading the file later.
+  if identity="$(python3 "$APP_DIR/lib/pid_identity.py" check "$PID_FILE" "$APP_DIR/server.py" 2>/dev/null)"; then
+    echo "$identity"
     return 0
   fi
   rm -f "$PID_FILE" "$PORT_FILE"
   return 1
+}
+
+running_pid() {
+  local identity
+  identity="$(running_identity)" || return 1
+  echo "${identity%% *}"
 }
 
 port_in_use() {
@@ -91,11 +99,14 @@ start() {
 }
 
 stop() {
-  local pid
-  if ! pid="$(running_pid)"; then
+  local identity pid start_id
+  if ! identity="$(running_identity)"; then
     echo "$APP_TITLE is not running."
     return 0
   fi
+  pid="${identity%% *}"
+  start_id="${identity#* }"
+  [[ "$start_id" == "$pid" ]] && start_id=""
   echo "Stopping $APP_TITLE (PID $pid)..."
   kill "$pid"
   for _ in $(seq 1 20); do
@@ -107,14 +118,15 @@ stop() {
   # changed, skip the escalation rather than signaling a different process.
   if kill -0 "$pid" 2>/dev/null; then
     local rechecked
-    rechecked="$(python3 "$APP_DIR/lib/pid_identity.py" check "$PID_FILE" "$APP_DIR/server.py" "$pid" 2>/dev/null || true)"
-    if [[ "$rechecked" == "$pid" ]]; then
+    rechecked="$(python3 "$APP_DIR/lib/pid_identity.py" check "$PID_FILE" "$APP_DIR/server.py" "$pid" "$start_id" 2>/dev/null || true)"
+    if [[ "${rechecked%% *}" == "$pid" ]]; then
       echo "Server did not exit cleanly; forcing it."
       kill -9 "$pid"
     fi
   fi
-  # Only remove the PID and port files if they still name this process.
-  if [[ -f "$PID_FILE" && "$(awk '{print $1}' "$PID_FILE")" == "$pid" ]]; then
+  # Only remove the PID and port files if they still name this exact
+  # process identity (same PID and start identifier), not just the PID.
+  if python3 "$APP_DIR/lib/pid_identity.py" matches "$PID_FILE" "$pid" "$start_id" 2>/dev/null; then
     rm -f "$PID_FILE" "$PORT_FILE"
   fi
   echo "$APP_TITLE stopped."

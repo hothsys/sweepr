@@ -132,6 +132,37 @@ class VerifiedPidTest(unittest.TestCase):
             )
             self.assertIsNone(pid, text)
 
+    def test_original_start_identifier_binds_escalation_and_cleanup(self):
+        # First check captures the original identity (mocked metadata).
+        path = self.pid_file(f"4242 {START}")
+        cmd = providers("python3 -u /opt/sweepr/server.py")
+        self.assertEqual(pid_identity.verified_identity(path, SERVER, **cmd), (4242, START))
+        # The PID was reused: same number, new process, file rewritten
+        # with the new start identifier. Re-checking against the
+        # original identity must not verify, and cleanup must not
+        # remove the new process file as if it were the original.
+        later = "Tue Dec 15 10:00:00 2026"
+        with open(path, "w") as f:
+            f.write(f"4242 {later}")
+        reused = providers("python3 -u /opt/sweepr/server.py", start=later)
+        self.assertIsNone(
+            pid_identity.verified_identity(
+                path, SERVER, expected_pid=4242, expected_start=START, **reused
+            )
+        )
+        self.assertFalse(pid_identity.file_matches_identity(path, 4242, START))
+        self.assertTrue(pid_identity.file_matches_identity(path, 4242, later))
+        # Same process throughout: escalation re-check and cleanup match.
+        with open(path, "w") as f:
+            f.write(f"4242 {START}")
+        self.assertEqual(
+            pid_identity.verified_identity(
+                path, SERVER, expected_pid=4242, expected_start=START, **cmd
+            ),
+            (4242, START),
+        )
+        self.assertTrue(pid_identity.file_matches_identity(path, 4242, START))
+
 
 if __name__ == "__main__":
     unittest.main()

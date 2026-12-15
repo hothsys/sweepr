@@ -230,7 +230,7 @@ def main(argv):
             expected = int(argv[4]) if len(argv) >= 5 else None
         except ValueError:
             return 2
-        expected_start = argv[5] if len(argv) == 6 else None
+        expected_start = argv[5] if len(argv) == 6 and argv[5] else None
         identity = verified_identity(
             argv[2], argv[3], expected_pid=expected, expected_start=expected_start
         )
@@ -244,7 +244,7 @@ def main(argv):
             pid = int(argv[3])
         except ValueError:
             return 2
-        start = argv[4] if len(argv) == 5 else None
+        start = argv[4] if len(argv) == 5 and argv[4] else None
         return 0 if file_matches_identity(argv[2], pid, start) else 1
     if len(argv) == 3 and argv[1] == "start":
         try:
