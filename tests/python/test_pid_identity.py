@@ -46,10 +46,14 @@ class CommandMatchTest(unittest.TestCase):
 
     def test_server_path_as_later_argument_does_not_match(self):
         self.assertFalse(
-            pid_identity.command_runs_server("python3 /opt/other/tool.py /opt/sweepr/server.py", SERVER)
+            pid_identity.command_runs_server(
+                "python3 /opt/other/tool.py /opt/sweepr/server.py", SERVER
+            )
         )
         self.assertFalse(
-            pid_identity.command_runs_server("python3 -u /opt/other/tool.py --config /opt/sweepr/server.py", SERVER)
+            pid_identity.command_runs_server(
+                "python3 -u /opt/other/tool.py --config /opt/sweepr/server.py", SERVER
+            )
         )
 
     def test_non_python_program_does_not_match(self):
@@ -57,14 +61,20 @@ class CommandMatchTest(unittest.TestCase):
         self.assertFalse(pid_identity.command_runs_server("/bin/sh /opt/sweepr/server.py", SERVER))
 
     def test_module_and_code_invocations_do_not_match(self):
-        self.assertFalse(pid_identity.command_runs_server("python3 -m server", SERVER, cwd="/opt/sweepr"))
         self.assertFalse(
-            pid_identity.command_runs_server("python3 -c 'import server' /opt/sweepr/server.py", SERVER)
+            pid_identity.command_runs_server("python3 -m server", SERVER, cwd="/opt/sweepr")
+        )
+        self.assertFalse(
+            pid_identity.command_runs_server(
+                "python3 -c 'import server' /opt/sweepr/server.py", SERVER
+            )
         )
 
     def test_versioned_python_and_value_flags_match(self):
         self.assertTrue(
-            pid_identity.command_runs_server("/usr/bin/python3.13 -W ignore -u /opt/sweepr/server.py", SERVER)
+            pid_identity.command_runs_server(
+                "/usr/bin/python3.13 -W ignore -u /opt/sweepr/server.py", SERVER
+            )
         )
 
     def test_missing_command_does_not_match(self):
