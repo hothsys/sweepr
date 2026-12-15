@@ -43,6 +43,7 @@ from lib.npm_scanner import (
 from lib.orphan_scanner import scan_orphans
 from lib.scanner import calculate_dir_size, scan_applications
 from lib.sizes import disk_usage
+from lib.startup_items import scan_startup_items
 from lib.storage_scanner import (
     get_roots,
     is_in_scope,
@@ -662,6 +663,11 @@ class RequestHandler(BaseHTTPRequestHandler):
                 _offered_agents.update({a["path"]: a for a in agents})
             log.info("GET /api/agents → %d agents", len(agents))
             self._send_json({"agents": agents})
+        elif path == "/api/startup-items":
+            # Read-only inventory; nothing here is offered for removal.
+            inventory = scan_startup_items()
+            log.info("GET /api/startup-items → %d items", len(inventory["items"]))
+            self._send_json(inventory)
         elif path == "/api/orphans":
             self._handle_orphans()
         elif path == "/api/storage/roots":

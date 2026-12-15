@@ -24,9 +24,9 @@ To start Sweepr at login and add it to your Applications folder, run `bash launc
 
 ## Screenshots
 
-| Applications | App files | Storage Analyzer |
-| --- | --- | --- |
-| ![Sweepr listing the installed applications with sizes](docs/images/apps-list.png) | ![Sweepr showing the associated files for one application](docs/images/app-files.png) | ![Sweepr storage analyzer ranking folders by disk usage](docs/images/storage-view.png) |
+| Applications | App files | Startup Items | Storage Analyzer |
+| --- | --- | --- | --- |
+| ![Sweepr listing the installed applications with sizes](docs/images/apps-list.png) | ![Sweepr showing the associated files for one application](docs/images/app-files.png) | ![Sweepr showing the read-only Startup Items inventory grouped by source](docs/images/startup-items.png) | ![Sweepr storage analyzer ranking folders by disk usage](docs/images/storage-view.png) |
 
 ## Documentation
 
@@ -42,6 +42,7 @@ Full documentation lives in the [`docs/`](docs/) folder:
 | [Orphan detection](docs/orphans.md) | Finding leftovers of apps that are no longer installed |
 | [Homebrew and npm](docs/homebrew-and-npm.md) | The two-phase brew scan, npm globals, and uninstall |
 | [LaunchAgents](docs/launch-agents.md) | The Agents tab and stale-agent detection |
+| [Startup Items](docs/startup-items.md) | The read-only Startup Items inventory and its sources |
 | [Removal and uninstallers](docs/removal.md) | The Trash mechanism and custom uninstaller support |
 | [Risk assessment](docs/risk-assessment.md) | How the safe and caution banners are decided |
 | [Running as a service](docs/service.md) | The LaunchAgent, starting and stopping, single-instance behavior |

@@ -19,11 +19,14 @@ let brewPackages = [];
 let npmPackages = [];
 let orphanGroups = [];
 let launchAgents = [];
+let startupItems = [];
+let startupSources = [];
 let selectedApp = null;
 let selectedBrew = null;
 let selectedNpm = null;
 let selectedOrphan = null;
 let selectedAgent = null;
+let selectedStartupItem = null;
 let associatedFiles = [];
 let isLoadingFiles = false;
 let isRemoving = false;
@@ -53,6 +56,7 @@ function switchTab(tab) {
     npm: "Select a package to view details",
     orphans: "Select a category to view files",
     agents: "Select an agent to view details",
+    startup: "Select a startup item to view details",
   };
   detailPanel.innerHTML = `<div class="detail-empty">${emptyMsgs[tab] || ""}</div>`;
   selectedApp = null;
@@ -60,6 +64,7 @@ function switchTab(tab) {
   selectedNpm = null;
   selectedOrphan = null;
   selectedAgent = null;
+  selectedStartupItem = null;
 
   hideSystem.parentElement.style.display = tab === "apps" ? "" : "none";
 
@@ -69,6 +74,7 @@ function switchTab(tab) {
     npm: "npm packages",
     orphans: "orphaned files",
     agents: "launch agents",
+    startup: "startup items",
   };
   function showLoading() {
     appListEl.innerHTML = `<div class="loading-files"><span class="spinner"></span> Loading ${labels[tab]}...</div>`;
@@ -98,6 +104,9 @@ function switchTab(tab) {
   } else if (tab === "agents") {
     showLoading();
     fetchAgents();
+  } else if (tab === "startup") {
+    showLoading();
+    fetchStartupItems();
   }
 }
 
@@ -107,6 +116,7 @@ function renderCurrentList() {
   else if (currentTab === "npm") renderNpmList();
   else if (currentTab === "orphans") renderOrphanList();
   else if (currentTab === "agents") renderAgentList();
+  else if (currentTab === "startup") renderStartupList();
 }
 
 // ── Cross-tab background loading ──

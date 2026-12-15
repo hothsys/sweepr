@@ -152,19 +152,18 @@ body {
 
 .tabs {
   display: flex;
+  align-items: center;
   gap: 0;
   padding: 0 24px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-primary);
-  position: relative;
 }
 .tab-count {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  margin-left: auto;
+  padding-left: 16px;
   font-size: 13px;
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 .tab {
   padding: 10px 20px;
@@ -1003,4 +1002,35 @@ body {
 }
 .modal-option input {
   margin-top: 2px;
+}
+
+/* ── Startup Items tab (read-only) ── */
+
+.startup-note {
+  padding: 12px 16px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.detail-panel .startup-note {
+  border-bottom: none;
+  padding-left: 0;
+}
+.startup-source {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 16px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.startup-source-count {
+  font-weight: 500;
+}
+.startup-source-state {
+  padding: 4px 16px 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
 }

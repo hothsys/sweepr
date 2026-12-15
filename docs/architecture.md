@@ -22,6 +22,7 @@ Each module is single-purpose and has no framework dependencies.
 | `brew_scanner.py` | List and uninstall Homebrew formulae and casks (quick list plus background detail pass) |
 | `npm_scanner.py` | List and uninstall globally installed npm packages |
 | `launchagent_scanner.py` | Enumerate LaunchAgents/LaunchDaemons, flag stale and failing ones, unload a job with `launchctl bootout` |
+| `startup_items.py` | Read-only inventory of startup sources (launchd plists, login and background items) with per-source degradation; never writes or elevates |
 | `storage_scanner.py` | Lazily size directories with streaming `du`, list children, guard scope |
 | `icons.py` | Extract a PNG icon from each app's `.icns` (falling back to `sips`), with a bounded in-memory cache keyed by app path |
 | `trash.py` | Move paths to `~/.Trash`, detect and quit running apps, find and remove their Login Items, guard protected paths |
@@ -43,6 +44,7 @@ The JavaScript is split by responsibility. These load as ordinary `<script>` fil
 | `npm.js` | npm globals tab |
 | `orphans.js` | Orphaned-file tab, grouped by category |
 | `agents.js` | LaunchAgents tab, including stale-agent detection |
+| `startup.js` | Startup Items tab: read-only inventory grouped by source, no removal actions |
 | `storage.js` | Storage analyzer: full-screen mode (own overlay), drill-down list, breadcrumb, reveal |
 | `main.js` | Wires up event listeners and bootstraps the app; loaded last |
 
@@ -68,6 +70,7 @@ All responses are JSON unless noted.
 | GET | `/api/npm` | Global npm packages, plus an `error` if the scan failed |
 | GET | `/api/npm/refresh` | Force a fresh npm scan |
 | GET | `/api/agents` | LaunchAgents/LaunchDaemons with stale flags |
+| GET | `/api/startup-items` | Read-only startup inventory: per-source status plus items (configured/enabled/running, attribution, missing-target flags) |
 | GET | `/api/orphans` | Orphaned files grouped for the UI |
 | GET | `/api/storage/roots` | Top-level storage roots, with cached totals when warm |
 | POST | `/api/storage/list` | Immediate children of a directory (files sized inline) |
@@ -99,7 +102,7 @@ Error responses are always JSON of the form `{"error": "..."}`.
 ## Request and data flow
 
 1. **Boot:** `server.py` starts, takes the PID lock, and kicks off four background threads that warm the apps, Homebrew, and npm caches and size the storage roots, so data is ready before the browser asks for it.
-2. **Page load:** the browser fetches `index.html`, then the nine JS modules in order. `main.js` calls `fetchApps(false)`.
+2. **Page load:** the browser fetches `index.html`, then the ten JS modules in order. `main.js` calls `fetchApps(false)`.
 3. **Instant list:** `/api/apps` returns from the warm cache and the list renders in well under a second. App sizes are not blocking; they arrive later.
 4. **Progressive sizes:** `apps.js` polls `/api/apps/sizes` on a timer, filling in each size cell as the background `ThreadPoolExecutor` computes it, then stops when `complete` is true.
 5. **Preload:** `core.js` `preloadOtherTabs()` fetches Homebrew and npm in the background so those tabs are instant when clicked. Homebrew then polls `/api/brew/status` until the detailed pass lands and re-renders with descriptions, sizes, and dependency info.

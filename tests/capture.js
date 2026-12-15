@@ -48,6 +48,71 @@ const SCENES = [
     },
   },
   {
+    name: "startup-items",
+    alt: "Sweepr showing the read-only Startup Items inventory grouped by source",
+    async prepare(page) {
+      // Deterministic fixture: the capture runner has no macOS login items,
+      // and the screenshot should show a populated source, not runner errors.
+      const item = (id, name, source, kind, extra = {}) => ({
+        id,
+        name,
+        label: name,
+        source,
+        source_label: source,
+        kind,
+        target: "/Applications/Pine Notes.app/Contents/MacOS/PineNotes",
+        target_exists: true,
+        missing_target: false,
+        is_system: false,
+        configured: true,
+        enabled: true,
+        running: false,
+        pid: null,
+        attributed_app: "Pine Notes",
+        also_seen_in: [],
+        config_path: null,
+        note: null,
+        parse_error: null,
+        ...extra,
+      });
+      await page.route("**/api/startup-items", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            sources: [
+              { id: "user_launch_agents", label: "User LaunchAgents", status: "ok" },
+              {
+                id: "login_background_items",
+                label: "macOS login and background items",
+                status: "partial",
+                note:
+                  "Background items could not be read without administrator access. " +
+                  "Sweepr does not request administrator access to read them.",
+              },
+            ],
+            items: [
+              item("a", "com.example.pine-notes-helper", "user_launch_agents", "User LaunchAgent", {
+                config_path: "~/Library/LaunchAgents/com.example.pine-notes-helper.plist",
+              }),
+              item("b", "com.example.zebra-agent", "user_launch_agents", "User LaunchAgent", {
+                target: "/Applications/Zebra.app/Contents/MacOS/Zebra",
+                target_exists: false,
+                missing_target: true,
+                attributed_app: "unknown",
+                config_path: "~/Library/LaunchAgents/com.example.zebra-agent.plist",
+              }),
+              item("c", "Pine Notes", "login_background_items", "Login item", { running: true }),
+            ],
+          }),
+        }),
+      );
+      await page.goto(`http://localhost:${PORT}/`);
+      await page.locator('.tab[data-tab="startup"]').click();
+      await page.locator("#appList .startup-source").first().waitFor();
+    },
+  },
+  {
     name: "storage-view",
     alt: "Sweepr storage view ranking applications by disk usage",
     async prepare(page) {
