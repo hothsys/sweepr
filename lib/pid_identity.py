@@ -212,8 +212,12 @@ def file_matches_identity(pid_file, pid, start=None):
 
     A file recording a different start identifier for the same PID
     number names a different process and must not be cleaned up as
-    this one. A file with no recorded identifier can only match on PID.
+    this one. An incomplete identity (no start identifier obtained at
+    the first check) never matches: cleanup fails closed rather than
+    removing files on PID number alone.
     """
+    if start is None:
+        return False
     try:
         with open(pid_file) as f:
             file_pid, recorded_start = parse_pid_file(f.read())
@@ -221,7 +225,7 @@ def file_matches_identity(pid_file, pid, start=None):
         return False
     if file_pid != pid:
         return False
-    return recorded_start is None or start is None or recorded_start == start
+    return recorded_start is None or recorded_start == start
 
 
 def main(argv):

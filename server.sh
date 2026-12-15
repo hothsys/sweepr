@@ -116,7 +116,9 @@ stop() {
   # Re-check identity immediately before escalating to SIGKILL, bound to the
   # exact process already signaled: if the PID file or the process identity
   # changed, skip the escalation rather than signaling a different process.
-  if kill -0 "$pid" 2>/dev/null; then
+  # An incomplete identity (no start identifier from the first check) also
+  # skips escalation and the cleanup below: fail closed.
+  if [[ -n "$start_id" ]] && kill -0 "$pid" 2>/dev/null; then
     local rechecked
     rechecked="$(python3 "$APP_DIR/lib/pid_identity.py" check "$PID_FILE" "$APP_DIR/server.py" "$pid" "$start_id" 2>/dev/null || true)"
     if [[ "${rechecked%% *}" == "$pid" ]]; then

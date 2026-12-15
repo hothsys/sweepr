@@ -163,6 +163,21 @@ class VerifiedPidTest(unittest.TestCase):
         )
         self.assertTrue(pid_identity.file_matches_identity(path, 4242, START))
 
+    def test_missing_start_identifier_fails_closed_for_cleanup(self):
+        # First check cannot obtain a start identifier (none recorded,
+        # none from the live process): the identity is incomplete, so
+        # cleanup must not match on PID number alone, and an escalation
+        # re-check bound to a real identifier must not verify.
+        path = self.pid_file("4242")
+        cmd = providers("python3 -u /opt/sweepr/server.py", start=None)
+        self.assertEqual(pid_identity.verified_identity(path, SERVER, **cmd), (4242, None))
+        self.assertFalse(pid_identity.file_matches_identity(path, 4242, None))
+        self.assertIsNone(
+            pid_identity.verified_identity(
+                path, SERVER, expected_pid=4242, expected_start=START, **cmd
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
