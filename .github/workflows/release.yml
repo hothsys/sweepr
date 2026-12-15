@@ -16,6 +16,7 @@ jobs:
       artifact-name: sweepr-web
       artifact-path: |
         server.py
+        server.sh
         lib
         static
         launchagent
