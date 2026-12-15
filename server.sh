@@ -102,12 +102,21 @@ stop() {
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.25
   done
-  # Re-check identity immediately before escalating to SIGKILL.
-  if kill -0 "$pid" 2>/dev/null && running_pid >/dev/null; then
-    echo "Server did not exit cleanly; forcing it."
-    kill -9 "$pid"
+  # Re-check identity immediately before escalating to SIGKILL, bound to the
+  # exact process already signaled: if the PID file or the process identity
+  # changed, skip the escalation rather than signaling a different process.
+  if kill -0 "$pid" 2>/dev/null; then
+    local rechecked
+    rechecked="$(python3 "$APP_DIR/lib/pid_identity.py" check "$PID_FILE" "$APP_DIR/server.py" "$pid" 2>/dev/null || true)"
+    if [[ "$rechecked" == "$pid" ]]; then
+      echo "Server did not exit cleanly; forcing it."
+      kill -9 "$pid"
+    fi
   fi
-  rm -f "$PID_FILE" "$PORT_FILE"
+  # Only remove the PID and port files if they still name this process.
+  if [[ -f "$PID_FILE" && "$(awk '{print $1}' "$PID_FILE")" == "$pid" ]]; then
+    rm -f "$PID_FILE" "$PORT_FILE"
+  fi
   echo "$APP_TITLE stopped."
 }
 

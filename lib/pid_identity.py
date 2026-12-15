@@ -7,13 +7,15 @@ a process start identifier, it must still match. Missing or uncertain
 identity means stale: remove the file, never signal the process.
 
 CLI for the shell consumers:
-    python3 lib/pid_identity.py check PID_FILE SERVER_PATH
-        prints the verified PID and exits 0, or exits 1 when stale
+    python3 lib/pid_identity.py check PID_FILE SERVER_PATH [EXPECTED_PID]
+        prints the verified PID and exits 0, or exits 1 when stale or
+        when the file no longer names EXPECTED_PID
     python3 lib/pid_identity.py start PID
         prints the process start identifier, if available
 """
 
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -63,22 +65,51 @@ def process_cwd(pid):
     return None
 
 
+_PYTHON = re.compile(r"[Pp]ython(\d+(\.\d+)?)?")
+# Interpreter flags that take a separate value argument.
+_VALUE_FLAGS = {"-W", "-X", "--check-hash-based-pycs"}
+
+
 def command_runs_server(command, server_path, cwd=None):
-    """True only when a command argument resolves to exactly server_path."""
+    """True only for an actual Python invocation of exactly server_path.
+
+    The interpreter must be Python and the first non-flag argument (the
+    script) must resolve to server_path. The server path appearing later
+    in the arguments, or under another program, does not count.
+    """
     if not command:
         return False
     try:
         args = shlex.split(command)
     except ValueError:
         return False
-    target = os.path.realpath(server_path)
-    for arg in args[1:]:
-        if os.path.basename(arg) != os.path.basename(target):
+    if not args or not _PYTHON.fullmatch(os.path.basename(args[0])):
+        return False
+    script = None
+    rest = args[1:]
+    i = 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg == "--":
+            script = rest[i + 1] if i + 1 < len(rest) else None
+            break
+        if arg in ("-c", "-m", "-"):
+            return False
+        if arg in _VALUE_FLAGS:
+            i += 2
             continue
-        candidate = arg if os.path.isabs(arg) else os.path.join(cwd or "", arg)
-        if (cwd or os.path.isabs(arg)) and os.path.realpath(candidate) == target:
-            return True
-    return False
+        if arg.startswith("-") and arg != "-":
+            i += 1
+            continue
+        script = arg
+        break
+    if not script:
+        return False
+    target = os.path.realpath(server_path)
+    if os.path.basename(script) != os.path.basename(target):
+        return False
+    candidate = script if os.path.isabs(script) else os.path.join(cwd or "", script)
+    return bool(cwd or os.path.isabs(script)) and os.path.realpath(candidate) == target
 
 
 def parse_pid_file(text):
@@ -112,6 +143,7 @@ def is_sweepr_pid(
 def verified_pid(
     pid_file,
     server_path,
+    expected_pid=None,
     command_provider=process_command,
     start_provider=process_start,
     cwd_provider=process_cwd,
@@ -123,6 +155,8 @@ def verified_pid(
     except OSError:
         return None
     if pid is None:
+        return None
+    if expected_pid is not None and pid != expected_pid:
         return None
     if is_sweepr_pid(
         pid,
@@ -137,8 +171,12 @@ def verified_pid(
 
 
 def main(argv):
-    if len(argv) == 4 and argv[1] == "check":
-        pid = verified_pid(argv[2], argv[3])
+    if len(argv) in (4, 5) and argv[1] == "check":
+        try:
+            expected = int(argv[4]) if len(argv) == 5 else None
+        except ValueError:
+            return 2
+        pid = verified_pid(argv[2], argv[3], expected_pid=expected)
         if pid is None:
             return 1
         print(pid)
