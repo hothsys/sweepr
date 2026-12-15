@@ -1004,3 +1004,34 @@ body {
 .modal-option input {
   margin-top: 2px;
 }
+
+/* ── Startup Items tab (read-only) ── */
+
+.startup-note {
+  padding: 12px 16px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.detail-panel .startup-note {
+  border-bottom: none;
+  padding-left: 0;
+}
+.startup-source {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 16px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.startup-source-count {
+  font-weight: 500;
+}
+.startup-source-state {
+  padding: 4px 16px 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
