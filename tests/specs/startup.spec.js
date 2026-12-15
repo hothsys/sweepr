@@ -16,10 +16,10 @@ test("lists sources separately with a read-only note", async ({ page }) => {
     "Read-only inventory of the startup sources Sweepr can read",
   );
   for (const source of [
-    "User LaunchAgents",
-    "Shared LaunchAgents",
-    "LaunchDaemons",
-    "macOS login and background items",
+    /^User LaunchAgents/,
+    /^Shared LaunchAgents/,
+    /^LaunchDaemons/,
+    /^macOS login and background items/,
   ]) {
     await expect(page.locator("#appList .startup-source", { hasText: source })).toBeVisible();
   }
