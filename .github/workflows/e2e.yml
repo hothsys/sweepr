@@ -9,6 +9,6 @@ permissions: {}
 
 jobs:
   test:
-    uses: hothsys/.github/.github/workflows/reusable-e2e-screenshots.yml@v2
+    uses: hothsys/.github/.github/workflows/reusable-e2e-screenshots.yml@v3
     permissions:
       contents: read
