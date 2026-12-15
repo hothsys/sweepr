@@ -270,6 +270,7 @@ def scan_homebrew():
             capture_output=True,
             text=True,
             timeout=30,
+            start_new_session=True,
         )
         if result.returncode != 0:
             err = result.stderr.strip()
@@ -343,6 +344,7 @@ def _find_cellar_path():
             capture_output=True,
             text=True,
             timeout=5,
+            start_new_session=True,
         )
         path = result.stdout.strip()
         if result.returncode == 0 and os.path.isdir(path):
@@ -465,6 +467,7 @@ def untap_if_unused(tap):
             timeout=60,
             stdin=subprocess.DEVNULL,
             env=_BREW_ENV,
+            start_new_session=True,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         log.warning("untap_if_unused: brew list failed: %s", e)
@@ -481,6 +484,7 @@ def untap_if_unused(tap):
             timeout=120,
             stdin=subprocess.DEVNULL,
             env=_BREW_ENV,
+            start_new_session=True,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         log.warning("untap_if_unused: brew untap %s failed: %s", tap, e)
@@ -507,6 +511,7 @@ def package_install_status(name, pkg_type):
             timeout=15,
             stdin=subprocess.DEVNULL,
             env=_BREW_ENV,
+            start_new_session=True,
         )
     except (subprocess.TimeoutExpired, OSError):
         return "unknown"
@@ -538,8 +543,12 @@ def uninstall_package(name, pkg_type, zap=False):
                 cmd.append("--zap")
         cmd.append(name)
         # Large casks with uninstall scripts can take minutes; killing brew midway
-        # leaves a half-removed package. stdin is closed so a sudo prompt fails
-        # fast instead of hanging on the terminal that started the server.
+        # leaves a half-removed package. stdin is closed and the subprocess starts
+        # in a new session, detached from the controlling tty: sudo reads passwords
+        # from the controlling terminal, not stdin, so closing stdin alone still
+        # leaked Password: prompts onto the terminal that started the server.
+        # Detached, sudo fails fast and the brew_admin_required handling below
+        # reports it. Every brew call in this module detaches the same way.
         t0 = time.time()
         result = subprocess.run(
             cmd,
@@ -548,6 +557,7 @@ def uninstall_package(name, pkg_type, zap=False):
             timeout=UNINSTALL_TIMEOUT,
             stdin=subprocess.DEVNULL,
             env=_BREW_ENV,
+            start_new_session=True,
         )
         if result.returncode == 0:
             log.info(
@@ -597,6 +607,7 @@ def _autoremove():
             timeout=AUTOREMOVE_TIMEOUT,
             stdin=subprocess.DEVNULL,
             env=_BREW_ENV,
+            start_new_session=True,
         )
     except Exception as e:
         log.warning("_autoremove: failed: %s", e)
