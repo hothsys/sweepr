@@ -42,6 +42,16 @@ test("flags the confirmed missing target and stays read-only", async ({ page }) 
   await expect(page.locator(".detail-dates")).toContainText("Target exists: Yes");
 });
 
+test("tab count does not overlap the Startup Items tab at 1280px", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#appList .app-item").first().waitFor();
+  const tab = await page.locator('.tab[data-tab="startup"]').boundingBox();
+  const count = await page.locator("#tabCount").boundingBox();
+  expect(tab).not.toBeNull();
+  expect(count).not.toBeNull();
+  expect(count.x).toBeGreaterThanOrEqual(tab.x + tab.width);
+});
+
 test("search filters the list", async ({ page }) => {
   await openStartupTab(page);
   await page.locator("#searchBox").fill("zebra");

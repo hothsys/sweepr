@@ -24,9 +24,9 @@ To start Sweepr at login and add it to your Applications folder, run `bash launc
 
 ## Screenshots
 
-| Applications | App files | Storage Analyzer |
-| --- | --- | --- |
-| ![Sweepr listing the installed applications with sizes](docs/images/apps-list.png) | ![Sweepr showing the associated files for one application](docs/images/app-files.png) | ![Sweepr storage analyzer ranking folders by disk usage](docs/images/storage-view.png) |
+| Applications | App files | Startup Items | Storage Analyzer |
+| --- | --- | --- | --- |
+| ![Sweepr listing the installed applications with sizes](docs/images/apps-list.png) | ![Sweepr showing the associated files for one application](docs/images/app-files.png) | ![Sweepr showing the read-only Startup Items inventory grouped by source](docs/images/startup-items.png) | ![Sweepr storage analyzer ranking folders by disk usage](docs/images/storage-view.png) |
 
 ## Documentation
 
