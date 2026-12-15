@@ -38,6 +38,7 @@ class BrewAdminRequiredTest(unittest.TestCase):
                         f"HOMEBREW_NO_AUTOREMOVE=1 brew uninstall {kind} example",
                     )
                     self.assertEqual(run.call_args[1]["stdin"], subprocess.DEVNULL)
+                    self.assertIs(run.call_args[1]["start_new_session"], True)
                     self.assertEqual(run.call_count, 1)
                     autoremove.assert_not_called()
 
@@ -97,3 +98,62 @@ class BrewInstallStatusTest(unittest.TestCase):
             self.assertEqual(brew_scanner.package_install_status("--force", "cask"), "unknown")
             self.assertEqual(brew_scanner.package_install_status("example", "other"), "unknown")
         run.assert_not_called()
+
+
+class BrewDetachedFromTerminalTest(unittest.TestCase):
+    """Every brew subprocess must start in a new session, detached from the
+    controlling tty, so a sudo prompt inside brew cannot leak onto the
+    terminal that launched the server (#82)."""
+
+    def assert_all_calls_detached(self, run):
+        self.assertTrue(run.call_args_list)
+        for call in run.call_args_list:
+            self.assertIs(call[1].get("start_new_session"), True, call)
+
+    def test_uninstall_and_autoremove_detach(self):
+        ok = subprocess.CompletedProcess([], 0, "Removed\n", "")
+        with mock.patch.object(brew_scanner.subprocess, "run", return_value=ok) as run:
+            brew_scanner.uninstall_package("example", "cask")
+        # The successful uninstall also runs brew autoremove.
+        self.assertEqual(run.call_count, 2)
+        self.assert_all_calls_detached(run)
+
+    def test_untap_detaches(self):
+        listed = subprocess.CompletedProcess([], 0, "", "")
+        untapped = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(
+            brew_scanner.subprocess, "run", side_effect=[listed, untapped]
+        ) as run:
+            self.assertEqual(brew_scanner.untap_if_unused("owner/tap"), (True, ""))
+        self.assertEqual(run.call_count, 2)
+        self.assert_all_calls_detached(run)
+
+    def test_read_only_brew_calls_detach(self):
+        cases = (
+            (
+                "package_install_status",
+                lambda: brew_scanner.package_install_status("example", "cask"),
+                subprocess.CompletedProcess([], 0, "example\n", ""),
+            ),
+            (
+                "_find_cellar_path",
+                brew_scanner._find_cellar_path,
+                subprocess.CompletedProcess([], 0, "/nonexistent\n", ""),
+            ),
+            (
+                "scan_homebrew",
+                brew_scanner.scan_homebrew,
+                subprocess.CompletedProcess([], 0, '{"formulae": [], "casks": []}', ""),
+            ),
+        )
+        for name, invoke, result in cases:
+            with self.subTest(name=name), ExitStack() as stack:
+                run = stack.enter_context(
+                    mock.patch.object(brew_scanner.subprocess, "run", return_value=result)
+                )
+                if name == "scan_homebrew":
+                    stack.enter_context(
+                        mock.patch.object(brew_scanner, "_get_cellar_path", return_value="")
+                    )
+                invoke()
+                self.assert_all_calls_detached(run)
