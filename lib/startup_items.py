@@ -93,6 +93,13 @@ def default_sources(home=None):
     ]
 
 
+def _is_system_path(path):
+    """macOS-owned locations. The one predicate behind both the system
+    label and the missing-target flag, so a system entry is never flagged
+    as an orphan leftover."""
+    return bool(path) and str(path).startswith(("/System/", "/Library/Apple/"))
+
+
 def _default_runner(argv):
     result = subprocess.run(argv, capture_output=True, text=True, timeout=10)
     return result.returncode, result.stdout, result.stderr
@@ -275,8 +282,7 @@ def _plist_item(source, plist_path, apps, launchd):
         "kind": source["kind"],
         "config_path": str(plist_path),
         "configured": True,
-        "is_system": bool(source["system"])
-        or str(plist_path).startswith(("/System/", "/Library/Apple/")),
+        "is_system": bool(source["system"]) or _is_system_path(plist_path),
         "also_seen_in": [],
     }
     if plist is None:
@@ -350,7 +356,7 @@ def _plist_item(source, plist_path, apps, launchd):
         [a for a in associated if isinstance(a, str)] if isinstance(associated, list) else []
     )
     attributed_app, attributed_bundle_id = _attribute(target, label, associated, apps)
-    if str(target).startswith("/System/"):
+    if _is_system_path(target):
         base["is_system"] = True
 
     base.update(
@@ -446,6 +452,7 @@ def _login_item(source, name, path, hidden, apps, processes):
     target_exists = _exe_exists(path) if path else None
     running, pid = _running_from_processes(processes, path)
     attributed_app, attributed_bundle_id = _attribute(path, None, [], apps)
+    is_system = _is_system_path(path)
     return {
         "id": "{}:login:{}:{}".format(source["id"], name, path),
         "source": source["id"],
@@ -457,7 +464,7 @@ def _login_item(source, name, path, hidden, apps, processes):
         "target": path,
         "check_target": path or None,
         "target_exists": target_exists,
-        "missing_target": target_exists is False and not path.startswith("/System/"),
+        "missing_target": target_exists is False and not is_system,
         "configured": True,
         # A login item opens at login by being in the list; removing it is
         # how it is disabled, so listed means enabled. Hidden is separate.
@@ -466,7 +473,7 @@ def _login_item(source, name, path, hidden, apps, processes):
         "pid": pid,
         "attributed_app": attributed_app,
         "attributed_bundle_id": attributed_bundle_id,
-        "is_system": path.startswith("/System/"),
+        "is_system": is_system,
         "parse_error": None,
         "note": "Opens hidden at login." if hidden else None,
         "also_seen_in": [],
@@ -480,16 +487,24 @@ def _background_items(runner):
         return [], str(e)
     if code != 0:
         return [], err.strip() or f"sfltool exited {code}"
-    return _parse_dumpbtm(out), None
+    parsed = _parse_dumpbtm(out)
+    if parsed is None:
+        return [], "unrecognized sfltool dumpbtm format"
+    return parsed, None
 
 
 def _parse_dumpbtm(out):
-    """Tolerant parse of `sfltool dumpbtm` records. Unknown shapes yield no
-    records rather than guessed ones."""
+    """Tolerant parse of `sfltool dumpbtm` records. Returns the records, an
+    empty list for a recognized listing with no items, or None when the
+    output is not a shape this parser understands, so an unknown format is
+    never reported as an empty, readable source."""
     records = []
     current = None
+    recognized = False
     for line in out.splitlines():
         stripped = line.strip()
+        if stripped == "Items:" or stripped.startswith("Records for UID"):
+            recognized = True
         if stripped.startswith("#") and stripped.endswith(":") and stripped[1:-1].isdigit():
             if current:
                 records.append(current)
@@ -502,8 +517,11 @@ def _parse_dumpbtm(out):
         value = value.strip()
         if key in ("name", "identifier", "url", "type", "disposition", "developer name"):
             current[key] = value
+            recognized = True
     if current:
         records.append(current)
+    if not recognized:
+        return None
 
     parsed = []
     for record in records:
@@ -545,6 +563,7 @@ def _background_item(source, record, apps, processes):
     attributed_app, attributed_bundle_id = _attribute(
         "" if is_plist else path, record["identifier"], [], apps
     )
+    is_system = _is_system_path(path)
     return {
         "id": "{}:background:{}:{}".format(source["id"], record["identifier"], path),
         "source": source["id"],
@@ -556,14 +575,14 @@ def _background_item(source, record, apps, processes):
         "target": path,
         "check_target": None if is_plist else (path or None),
         "target_exists": target_exists,
-        "missing_target": target_exists is False and not path.startswith("/System/"),
+        "missing_target": target_exists is False and not is_system,
         "configured": True,
         "enabled": record["enabled"],
         "running": running,
         "pid": pid,
         "attributed_app": attributed_app,
         "attributed_bundle_id": attributed_bundle_id,
-        "is_system": path.startswith(("/System/", "/Library/Apple/")),
+        "is_system": is_system,
         "parse_error": None,
         "note": None,
         "also_seen_in": [],

@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -289,6 +290,50 @@ class StartupItemsTest(unittest.TestCase):
         mystery = self.by_name(result, "Mystery Helper")
         self.assertFalse(mystery["enabled"])
         self.assertEqual(mystery["attributed_app"], "unknown")
+
+    def test_unrecognized_background_format_is_not_empty_source(self):
+        runner = FakeRunner(
+            login_items=[("Pine Notes", "/bin/true", False)],
+            dumpbtm="some future format\nwith no known records\n",
+        )
+        result = self.scan(runner)
+        source = next(s for s in result["sources"] if s["id"] == "login_background_items")
+        self.assertEqual(source["status"], "partial")
+        self.assertIn("unrecognized sfltool dumpbtm format", source["note"])
+
+    def test_recognized_empty_background_listing_is_readable(self):
+        runner = FakeRunner(dumpbtm="Records for UID 501\n Items:\n")
+        result = self.scan(runner)
+        source = next(s for s in result["sources"] if s["id"] == "login_background_items")
+        self.assertEqual(source["status"], "ok")
+        self.assertEqual(source["count"], 0)
+
+    def test_system_login_and_background_never_missing_leftovers(self):
+        dumpbtm = (
+            " Items:\n"
+            " #1:\n"
+            "                 Name: Apple Helper\n"
+            "                 Type: agent (0x8)\n"
+            "          Disposition: [enabled, allowed] (0xb)\n"
+            "           Identifier: com.apple.example.helper\n"
+            "                  URL: file:///Library/Apple/Helper/gone\n"
+        )
+        runner = FakeRunner(
+            login_items=[("Apple Login", "/Library/Apple/Login.app", False)],
+            dumpbtm=dumpbtm,
+        )
+        real_exists = startup_items._exe_exists
+        with mock.patch.object(
+            startup_items,
+            "_exe_exists",
+            lambda path: False if str(path).startswith("/Library/Apple/") else real_exists(path),
+        ):
+            result = self.scan(runner)
+        for name in ("Apple Helper", "Apple Login"):
+            item = self.by_name(result, name)
+            self.assertTrue(item["is_system"], name)
+            self.assertFalse(item["target_exists"], name)
+            self.assertFalse(item["missing_target"], name)
 
     def test_same_target_alone_does_not_dedupe(self):
         write_plist(
