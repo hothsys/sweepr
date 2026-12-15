@@ -5,6 +5,7 @@ PLIST_LABEL="com.sweepr.server"
 PLIST_PATH="$HOME/Library/LaunchAgents/${PLIST_LABEL}.plist"
 APP_PATH="/Applications/Sweepr.app"
 PID_FILE="/tmp/sweepr.pid"
+SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
 echo "Uninstalling Sweepr..."
 
@@ -17,8 +18,9 @@ fi
 
 # Stop server process
 if [ -f "$PID_FILE" ]; then
-    PID=$(cat "$PID_FILE")
-    if kill -0 "$PID" 2>/dev/null; then
+    # Strict identity: only signal a process verified as this Sweepr server.
+    if IDENTITY=$(python3 "$SCRIPT_DIR/lib/pid_identity.py" check "$PID_FILE" "$SCRIPT_DIR/server.py" 2>/dev/null); then
+        PID="${IDENTITY%% *}"
         kill "$PID" 2>/dev/null || true
         echo "  Server process stopped (PID $PID)."
     fi

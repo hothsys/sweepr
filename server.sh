@@ -17,17 +17,25 @@ LOG_FILE="$APP_DIR/.server.log"
 DEFAULT_PORT=47836
 APP_TITLE="Sweepr"
 
-running_pid() {
+running_identity() {
   [[ -f "$PID_FILE" ]] || return 1
-  local pid
-  pid="$(cat "$PID_FILE")"
-  if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-    echo "$pid"
+  local identity
+  # Strict identity: the process must run this folder's server.py. A live
+  # but unrelated or uncertain PID is stale and is never signaled. Prints
+  # "PID START_IDENTIFIER" so stop can bind escalation and cleanup to
+  # this original identity instead of re-reading the file later.
+  if identity="$(python3 "$APP_DIR/lib/pid_identity.py" check "$PID_FILE" "$APP_DIR/server.py" 2>/dev/null)"; then
+    echo "$identity"
     return 0
   fi
-  # Stale PID file from a crash or reboot
   rm -f "$PID_FILE" "$PORT_FILE"
   return 1
+}
+
+running_pid() {
+  local identity
+  identity="$(running_identity)" || return 1
+  echo "${identity%% *}"
 }
 
 port_in_use() {
@@ -61,7 +69,14 @@ start() {
   echo "Starting $APP_TITLE on port $port (log: ${LOG_FILE#"$APP_DIR"/})..."
   export SWEEPR_PORT="$port"
   nohup python3 -u "$APP_DIR/server.py" >"$LOG_FILE" 2>&1 &
-  echo $! >"$PID_FILE"
+  local started_pid=$!
+  local start_id
+  start_id="$(python3 "$APP_DIR/lib/pid_identity.py" start "$started_pid" 2>/dev/null || true)"
+  if [[ -n "$start_id" ]]; then
+    echo "$started_pid $start_id" >"$PID_FILE"
+  else
+    echo "$started_pid" >"$PID_FILE"
+  fi
   echo "$port" >"$PORT_FILE"
 
   # Wait for the server to start listening (up to 10 minutes; the first run
@@ -69,7 +84,7 @@ start() {
   local started=$SECONDS
   for _ in $(seq 1 2400); do
     if port_in_use "$port"; then
-      echo "$APP_TITLE started in $((SECONDS - started)) s (PID $(cat "$PID_FILE")) at http://localhost:$port"
+      echo "$APP_TITLE started in $((SECONDS - started)) s (PID $started_pid) at http://localhost:$port"
       return 0
     fi
     if ! running_pid >/dev/null; then
@@ -84,22 +99,38 @@ start() {
 }
 
 stop() {
-  local pid
-  if ! pid="$(running_pid)"; then
+  local identity pid start_id
+  if ! identity="$(running_identity)"; then
     echo "$APP_TITLE is not running."
     return 0
   fi
+  pid="${identity%% *}"
+  start_id="${identity#* }"
+  [[ "$start_id" == "$pid" ]] && start_id=""
   echo "Stopping $APP_TITLE (PID $pid)..."
   kill "$pid"
   for _ in $(seq 1 20); do
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.25
   done
-  if kill -0 "$pid" 2>/dev/null; then
-    echo "Server did not exit cleanly; forcing it."
-    kill -9 "$pid"
+  # Re-check identity immediately before escalating to SIGKILL, bound to the
+  # exact process already signaled: if the PID file or the process identity
+  # changed, skip the escalation rather than signaling a different process.
+  # An incomplete identity (no start identifier from the first check) also
+  # skips escalation and the cleanup below: fail closed.
+  if [[ -n "$start_id" ]] && kill -0 "$pid" 2>/dev/null; then
+    local rechecked
+    rechecked="$(python3 "$APP_DIR/lib/pid_identity.py" check "$PID_FILE" "$APP_DIR/server.py" "$pid" "$start_id" 2>/dev/null || true)"
+    if [[ "${rechecked%% *}" == "$pid" ]]; then
+      echo "Server did not exit cleanly; forcing it."
+      kill -9 "$pid"
+    fi
   fi
-  rm -f "$PID_FILE" "$PORT_FILE"
+  # Only remove the PID and port files if they still name this exact
+  # process identity (same PID and start identifier), not just the PID.
+  if python3 "$APP_DIR/lib/pid_identity.py" matches "$PID_FILE" "$pid" "$start_id" 2>/dev/null; then
+    rm -f "$PID_FILE" "$PORT_FILE"
+  fi
   echo "$APP_TITLE stopped."
 }
 
