@@ -16,6 +16,9 @@ if [ ! -x "$PYTHON" ]; then
     exit 1
 fi
 
+# Refuse unknown installations before changing the launcher or LaunchAgent.
+"$PYTHON" "$SCRIPT_DIR/launchagent/launcher_guard.py" --remove "$APP_DEST"
+
 # Build PATH that includes common tool locations (Homebrew, nvm, etc.)
 FULL_PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -28,23 +31,10 @@ ICONSET_DIR="/tmp/Sweepr.iconset"
 ICNS_FILE="$APP_DEST/Contents/Resources/Sweepr.icns"
 SVG_FILE="$SCRIPT_DIR/logo.svg"
 
-# --- LaunchAgent ---
-echo "Setting up LaunchAgent..."
-mkdir -p "$HOME/Library/LaunchAgents"
-
-# Unload existing if present
-launchctl unload "$PLIST_DEST" 2>/dev/null || true
-
-sed -e "s|__PYTHON_PATH__|$PYTHON|g" \
-    -e "s|__SERVER_PATH__|$SERVER_SCRIPT|g" \
-    "$SCRIPT_DIR/launchagent/com.sweepr.server.plist" > "$PLIST_DEST"
-
-launchctl load "$PLIST_DEST"
-echo "  LaunchAgent installed and loaded."
-
 # --- .app Bundle ---
 echo "Creating Sweepr.app..."
-rm -rf "$APP_DEST"
+# Claim the final name exclusively. Never build inside an item that appeared after the guard.
+mkdir "$APP_DEST"
 mkdir -p "$APP_DEST/Contents/MacOS"
 mkdir -p "$APP_DEST/Contents/Resources"
 
@@ -126,7 +116,22 @@ exit 1
 LAUNCHER
 
 chmod +x "$APP_DEST/Contents/MacOS/Sweepr"
+printf '%s\n' sweepr-launcher-v1 > "$APP_DEST/Contents/.sweepr-launcher-owned"
 echo "  Sweepr.app created at $APP_DEST"
+
+# --- LaunchAgent ---
+echo "Setting up LaunchAgent..."
+mkdir -p "$HOME/Library/LaunchAgents"
+
+# Unload existing if present
+launchctl unload "$PLIST_DEST" 2>/dev/null || true
+
+sed -e "s|__PYTHON_PATH__|$PYTHON|g" \
+    -e "s|__SERVER_PATH__|$SERVER_SCRIPT|g" \
+    "$SCRIPT_DIR/launchagent/com.sweepr.server.plist" > "$PLIST_DEST"
+
+launchctl load "$PLIST_DEST"
+echo "  LaunchAgent installed and loaded."
 
 # --- Verify ---
 echo ""

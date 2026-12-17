@@ -7,6 +7,14 @@ APP_PATH="/Applications/Sweepr.app"
 PID_FILE="/tmp/sweepr.pid"
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
+# Check and remove only the verified launcher before touching related state.
+PYTHON="$(command -v python3 || true)"
+if [ -z "$PYTHON" ]; then
+    echo "Sweepr uninstall needs Python 3 to verify launcher ownership. Nothing was removed." >&2
+    exit 1
+fi
+"$PYTHON" "$SCRIPT_DIR/launchagent/launcher_guard.py" --remove "$APP_PATH"
+
 echo "Uninstalling Sweepr..."
 
 # Stop LaunchAgent
@@ -19,18 +27,12 @@ fi
 # Stop server process
 if [ -f "$PID_FILE" ]; then
     # Strict identity: only signal a process verified as this Sweepr server.
-    if IDENTITY=$(python3 "$SCRIPT_DIR/lib/pid_identity.py" check "$PID_FILE" "$SCRIPT_DIR/server.py" 2>/dev/null); then
+    if IDENTITY=$("$PYTHON" "$SCRIPT_DIR/lib/pid_identity.py" check "$PID_FILE" "$SCRIPT_DIR/server.py" 2>/dev/null); then
         PID="${IDENTITY%% *}"
         kill "$PID" 2>/dev/null || true
         echo "  Server process stopped (PID $PID)."
     fi
     rm -f "$PID_FILE"
-fi
-
-# Remove .app
-if [ -d "$APP_PATH" ]; then
-    rm -rf "$APP_PATH"
-    echo "  Sweepr.app removed."
 fi
 
 echo ""
