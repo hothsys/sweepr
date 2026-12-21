@@ -2,19 +2,21 @@
 
 async function fetchStartupItems() {
   const gen = ++fetchGeneration;
+  const isCurrent = () => gen === fetchGeneration && currentTab === "startup";
   appListEl.innerHTML =
     '<div class="loading-files"><span class="spinner"></span> Reading startup sources...</div>';
   try {
     const data = await fetchJson("/api/startup-items");
+    if (!isCurrent()) return;
     startupSources = data.sources || [];
     startupItems = data.items || [];
   } catch (e) {
-    if (gen === fetchGeneration && currentTab === "startup") {
+    if (isCurrent()) {
       appListEl.innerHTML = `<div class="loading-files">Could not read startup items: ${escHtml(e.message)}</div>`;
     }
     return;
   }
-  if (gen === fetchGeneration && currentTab === "startup") renderStartupList();
+  renderStartupList();
 }
 
 function startupStateText(value, yes, no) {
