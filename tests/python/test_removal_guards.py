@@ -194,6 +194,34 @@ class ProtectedPathTest(unittest.TestCase):
     def test_credential_folders_are_not_safe(self):
         for name in (".ssh", ".gnupg", ".aws", ".kube"):
             self.assertFalse(trash.is_safe_to_trash(str(Path.home() / name)), name)
+        self.assertFalse(trash.is_safe_to_trash(str(Path.home() / "Library" / "Keychains")))
+
+    def test_files_inside_credential_folders_are_not_safe(self):
+        for folder in trash.CREDENTIAL_DIRS:
+            for path in (folder / "key", folder / "nested" / "key"):
+                self.assertFalse(trash.is_safe_to_trash(str(path)), str(path))
+
+    def test_similarly_named_sibling_of_credential_folder_is_safe(self):
+        with mock.patch.object(trash, "CREDENTIAL_DIRS", (self.root / ".ssh",)):
+            self.assertTrue(trash.is_safe_to_trash(str(self.root / ".ssh-backup" / "key")))
+
+    def test_link_into_credential_folder_is_not_safe(self):
+        credential = self.root / ".ssh"
+        credential.mkdir()
+        (credential / "key").write_text("dummy")
+        link = self.root / "innocent"
+        os.symlink(credential, link)
+        with mock.patch.object(trash, "CREDENTIAL_DIRS", (credential,)):
+            self.assertFalse(trash.is_safe_to_trash(str(link / "key")))
+
+    def test_credential_folder_that_is_a_link_is_not_safe(self):
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "key").write_text("dummy")
+        credential = self.root / ".ssh"
+        os.symlink(elsewhere, credential)
+        with mock.patch.object(trash, "CREDENTIAL_DIRS", (credential,)):
+            self.assertFalse(trash.is_safe_to_trash(str(credential / "key")))
 
     def test_sweeprs_own_folder_and_what_holds_it_are_not_safe(self):
         launcher = self.root / "Downloads" / "sweepr"

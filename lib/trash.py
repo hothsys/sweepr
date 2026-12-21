@@ -27,6 +27,16 @@ PROTECTED_PREFIXES = (
 # Sweepr's project root (lib/ is one level down), not just lib/
 SELF_DIR = str(Path(__file__).parent.parent.resolve())
 
+# Credentials and keys: never removable, whatever a scan matches. Unlike the
+# exact folders below, everything inside these is protected too.
+CREDENTIAL_DIRS = (
+    Path.home() / ".ssh",
+    Path.home() / ".gnupg",
+    Path.home() / ".aws",
+    Path.home() / ".kube",
+    Path.home() / "Library" / "Keychains",
+)
+
 # Folders that must never be trashed themselves, though items inside them can be.
 PROTECTED_EXACT = {
     str(Path(p).resolve())
@@ -39,11 +49,6 @@ PROTECTED_EXACT = {
         Path.home(),
         Path.home() / "Applications",
         Path.home() / "Library",
-        # Credentials and keys: never removable, whatever a scan matches
-        Path.home() / ".ssh",
-        Path.home() / ".gnupg",
-        Path.home() / ".aws",
-        Path.home() / ".kube",
         # Sweepr's own launcher and LaunchAgent; remove these with launchagent/uninstall.sh
         "/Applications/Sweepr.app",
         Path.home() / "Library" / "LaunchAgents" / "com.sweepr.server.plist",
@@ -394,7 +399,31 @@ def is_safe_to_trash(path):
     return _verify_safe(path)
 
 
+def _inside_credential_dir(path):
+    # Check the path as given and as resolved: a link into a credential
+    # folder is caught by the resolved path, and a credential folder that
+    # is itself a link elsewhere is caught by the original path. Case is
+    # folded because the macOS filesystem usually is too.
+    candidates = {
+        os.path.normpath(os.path.join(os.getcwd(), os.path.expanduser(str(path)))),
+        str(Path(path).resolve()),
+    }
+    for credential_dir in CREDENTIAL_DIRS:
+        for base in {
+            os.path.normpath(os.path.expanduser(str(credential_dir))),
+            str(Path(credential_dir).resolve()),
+        }:
+            folded_base = base.casefold()
+            for candidate in candidates:
+                folded = candidate.casefold()
+                if folded == folded_base or folded.startswith(folded_base + os.sep):
+                    return True
+    return False
+
+
 def _verify_safe(path):
+    if _inside_credential_dir(path):
+        return False
     resolved = str(Path(path).resolve())
     for prefix in PROTECTED_PREFIXES:
         # The prefixes end in "/", so also block the directories themselves (/usr)
