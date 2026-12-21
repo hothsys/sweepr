@@ -223,6 +223,15 @@ class ProtectedPathTest(unittest.TestCase):
         with mock.patch.object(trash, "CREDENTIAL_DIRS", (credential,)):
             self.assertFalse(trash.is_safe_to_trash(str(credential / "key")))
 
+    def test_folder_containing_credential_folder_is_not_safe(self):
+        credential = self.root / "home" / ".ssh"
+        credential.mkdir(parents=True)
+        (credential / "key").write_text("dummy")
+        with mock.patch.object(trash, "CREDENTIAL_DIRS", (credential,)):
+            self.assertFalse(trash.is_safe_to_trash(str(self.root / "home")))
+            self.assertFalse(trash.is_safe_to_trash(str(self.root)))
+            self.assertTrue(trash.is_safe_to_trash(str(self.root / "home" / "other")))
+
     def test_sweeprs_own_folder_and_what_holds_it_are_not_safe(self):
         launcher = self.root / "Downloads" / "sweepr"
         (launcher / "lib").mkdir(parents=True)

@@ -418,6 +418,10 @@ def _inside_credential_dir(path):
                 folded = candidate.casefold()
                 if folded == folded_base or folded.startswith(folded_base + os.sep):
                     return True
+                # A folder that contains a credential folder is just as
+                # unsafe: trashing it takes the credential folder with it.
+                if folded_base.startswith(folded.rstrip(os.sep) + os.sep):
+                    return True
     return False
 
 
