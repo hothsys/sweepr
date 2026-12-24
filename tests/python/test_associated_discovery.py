@@ -63,6 +63,12 @@ class AssociatedDiscoveryTest(unittest.TestCase):
         )
         self.assertEqual(_discover_candidates("com.example.catalog", "CatalogApp", self.home), [])
 
+    def test_regular_file_candidate_skipped(self):
+        # Only folders are offered, as the docs say: a regular file named
+        # exactly with the bundle id is not a candidate.
+        (self.home / "Documents" / "com.example.catalog").write_text("not a folder")
+        self.assertEqual(_discover_candidates("com.example.catalog", "CatalogApp", self.home), [])
+
     def test_standard_folders_never_candidates(self):
         self.assertEqual(_discover_candidates("Documents", "Documents", self.home), [])
 

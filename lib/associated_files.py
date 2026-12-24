@@ -299,7 +299,7 @@ def _discover_candidates(bundle_id, app_name, home):
                 continue
             if entry.name.lower() != wanted:
                 continue
-            if entry.is_symlink():
+            if entry.is_symlink() or not entry.is_dir():
                 continue
             try:
                 resolved = entry.resolve()
