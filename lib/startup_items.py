@@ -9,21 +9,20 @@ read says so instead of being silently omitted or failing the whole tab.
 Nothing here writes, disables, deletes, or asks for elevated privileges.
 The only commands run are read-only listings: `launchctl print`,
 `launchctl print-disabled`, a System Events login-item listing (the same
-read lib/trash.py already does), `sfltool dumpbtm` without sudo, and `ps`.
+read lib/trash.py already does), and `ps`. The background-item store is
+not queried, since its listing command can prompt even without sudo.
 """
 
 import os
 import plistlib
 import subprocess
 from pathlib import Path
-from urllib.parse import unquote, urlparse
 
 from lib.launchagent_scanner import _exe_exists, _executable, _load_plist, _script_target
 from lib.log import log
 
 # Login items through System Events, read-only properties only. Background
-# items registered through SMAppService are not in this list; those come
-# from `sfltool dumpbtm` below when it can be read unprivileged.
+# items registered through SMAppService are not in this list.
 _LOGIN_ITEMS_SCRIPT = (
     'tell application "System Events"\n'
     'set out to ""\n'
@@ -394,40 +393,21 @@ def _scan_login_background(source, runner, apps, processes):
         "note": None,
         "count": 0,
     }
-    items = []
-    problems = []
-
+    background_note = (
+        "Background items are not checked because reading them can ask for administrator access."
+    )
     login_items, login_error = _login_items(runner)
     if login_error:
-        problems.append(f"Login items could not be read: {login_error}")
-    else:
-        for name, path, hidden in login_items:
-            items.append(_login_item(source, name, path, hidden, apps, processes))
+        result["status"] = "could_not_read"
+        result["error"] = f"Login items could not be read: {login_error}. {background_note}"
+        return result, []
 
-    background, background_error = _background_items(runner)
-    if background_error:
-        problems.append(
-            f"Background items could not be read ({background_error}). Sweepr does not request "
-            "administrator access to read them."
-        )
-    else:
-        for record in background:
-            items.append(_background_item(source, record, apps, processes))
-
-    if problems and items:
-        result["status"] = "partial"
-        result["note"] = " ".join(problems)
-    elif problems:
-        # Nothing read at all: could-not-read even if one half returned an
-        # empty-but-readable list is wrong, so only land here when both
-        # halves failed, which is the case when items is empty and both
-        # errors are present.
-        if login_error and background_error:
-            result["status"] = "could_not_read"
-            result["error"] = " ".join(problems)
-        else:
-            result["status"] = "partial"
-            result["note"] = " ".join(problems)
+    result["status"] = "partial"
+    result["note"] = background_note
+    items = [
+        _login_item(source, name, path, hidden, apps, processes)
+        for name, path, hidden in login_items
+    ]
     items.sort(key=lambda i: i["name"].lower())
     return result, items
 
@@ -476,115 +456,6 @@ def _login_item(source, name, path, hidden, apps, processes):
         "is_system": is_system,
         "parse_error": None,
         "note": "Opens hidden at login." if hidden else None,
-        "also_seen_in": [],
-    }
-
-
-def _background_items(runner):
-    try:
-        code, out, err = runner(["sfltool", "dumpbtm"])
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return [], str(e)
-    if code != 0:
-        return [], err.strip() or f"sfltool exited {code}"
-    parsed = _parse_dumpbtm(out)
-    if parsed is None:
-        return [], "unrecognized sfltool dumpbtm format"
-    return parsed, None
-
-
-def _parse_dumpbtm(out):
-    """Tolerant parse of `sfltool dumpbtm` records. Returns the records, an
-    empty list for a recognized listing with no items, or None when the
-    output is not a shape this parser understands, so an unknown format is
-    never reported as an empty, readable source."""
-    records = []
-    current = None
-    recognized = False
-    for line in out.splitlines():
-        stripped = line.strip()
-        if stripped == "Items:" or stripped.startswith("Records for UID"):
-            recognized = True
-        if stripped.startswith("#") and stripped.endswith(":") and stripped[1:-1].isdigit():
-            if current:
-                records.append(current)
-            current = {}
-            continue
-        if current is None or ":" not in stripped:
-            continue
-        key, _, value = stripped.partition(":")
-        key = key.strip().lower()
-        value = value.strip()
-        if key in ("name", "identifier", "url", "type", "disposition", "developer name"):
-            current[key] = value
-            recognized = True
-    if current:
-        records.append(current)
-    if not recognized:
-        return None
-
-    parsed = []
-    for record in records:
-        kind = record.get("type", "")
-        if "developer" in kind.lower():
-            continue  # grouping record, not itself a startup item
-        if not record.get("name") and not record.get("identifier"):
-            continue
-        url = record.get("url", "")
-        path = ""
-        if url.startswith("file://"):
-            path = unquote(urlparse(url).path).rstrip("/")
-        disposition = record.get("disposition", "").lower()
-        if "disabled" in disposition:
-            enabled = False
-        elif "enabled" in disposition:
-            enabled = True
-        else:
-            enabled = None
-        parsed.append(
-            {
-                "name": record.get("name") or record.get("identifier"),
-                "identifier": record.get("identifier") or "",
-                "path": path,
-                "type": kind,
-                "enabled": enabled,
-            }
-        )
-    return parsed
-
-
-def _background_item(source, record, apps, processes):
-    path = record["path"]
-    # For legacy agent/daemon records the URL is the plist, not the program;
-    # existence of the plist does not prove the program exists.
-    is_plist = path.endswith(".plist")
-    target_exists = None if is_plist or not path else _exe_exists(path)
-    running, pid = _running_from_processes(processes, None if is_plist else path)
-    attributed_app, attributed_bundle_id = _attribute(
-        "" if is_plist else path, record["identifier"], [], apps
-    )
-    is_system = _is_system_path(path)
-    return {
-        "id": "{}:background:{}:{}".format(source["id"], record["identifier"], path),
-        "source": source["id"],
-        "source_label": source["label"],
-        "kind": "Background item",
-        "name": record["name"],
-        "label": record["identifier"] or record["name"],
-        "config_path": path if is_plist else None,
-        "target": path,
-        "check_target": None if is_plist else (path or None),
-        "target_exists": target_exists,
-        "missing_target": target_exists is False and not is_system,
-        "configured": True,
-        "enabled": record["enabled"],
-        "running": running,
-        "pid": pid,
-        "attributed_app": attributed_app,
-        "attributed_bundle_id": attributed_bundle_id,
-        "is_system": is_system,
-        "parse_error": None,
-        "note": None,
         "also_seen_in": [],
     }
 
