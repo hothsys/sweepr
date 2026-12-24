@@ -5,6 +5,8 @@ import contextlib
 import json
 import mimetypes
 import os
+import secrets
+import stat
 import subprocess
 import threading
 import time
@@ -136,6 +138,44 @@ _offered_orphans = set()
 _offered_agents = {}  # plist path -> agent dict
 _offered_files = {}  # app path -> set of associated file paths
 _offered_brew_leftovers = set()  # home folders found after a Homebrew uninstall
+
+
+# A removed bundle can no longer supply a fresh offer. Keep a narrow, temporary
+# record of the original failed associated paths for an explicit retry.
+_trash_retries = {}
+_TRASH_RETRY_SECONDS = 300
+_TRASH_RETRY_MAX = 64
+
+
+def _trash_retry_identity(path):
+    try:
+        entry = os.lstat(path)
+        if stat.S_ISLNK(entry.st_mode):
+            return None
+        return (str(Path(path).resolve(strict=True)), entry.st_dev, entry.st_ino, entry.st_ctime_ns)
+    except (OSError, RuntimeError):
+        return None
+
+
+def _issue_trash_retry(identifier, app_path, expires, result, original):
+    pending = {
+        failure["path"]: original[failure["path"]]
+        for failure in result["failed"]
+        if original.get(failure["path"]) is not None
+    }
+    now = time.monotonic()
+    if not pending or expires <= now:
+        return
+    token = secrets.token_urlsafe(24)
+    with _offered_lock:
+        for old, (_, _, old_expiry, _) in list(_trash_retries.items()):
+            if old_expiry <= now:
+                del _trash_retries[old]
+        if len(_trash_retries) >= _TRASH_RETRY_MAX:
+            del _trash_retries[next(iter(_trash_retries))]
+        _trash_retries[token] = (identifier, app_path, expires, pending)
+    result["retry_token"] = token
+    result["retry_paths"] = list(pending)
 
 
 def _compute_sizes_background(apps, gen):
@@ -778,6 +818,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         self._send_json({"running": running, "exists": True})
 
     def _handle_trash(self, identifier):
+        if "retry_token" in self._body:
+            self._handle_trash_retry(identifier)
+            return
         app = find_app(identifier)
         if not app:
             log.warning("_handle_trash: app not found for %s", identifier)
@@ -857,6 +900,7 @@ class RequestHandler(BaseHTTPRequestHandler):
         file_sizes = {fp: disk_usage(fp)[0] for fp in file_paths}
 
         log.info("_handle_trash: trashing '%s' + %d associated files", app["name"], len(file_paths))
+        retry_original = {fp: _trash_retry_identity(fp) for fp in file_paths} if include_app else {}
         result = _trash(paths)
         success_set = set(result["success"])
         total_freed = sum(size for fp, size in file_sizes.items() if fp in success_set)
@@ -886,6 +930,63 @@ class RequestHandler(BaseHTTPRequestHandler):
                     _offered_files[app["path"]] -= success_set
             _invalidate_apps()
 
+        if app["path"] in success_set:
+            _issue_trash_retry(
+                identifier,
+                app["path"],
+                time.monotonic() + _TRASH_RETRY_SECONDS,
+                result,
+                retry_original,
+            )
+        self._send_json(result)
+
+    def _handle_trash_retry(self, identifier):
+        token = self._body["retry_token"]
+        if set(self._body) != {"retry_token"} or not isinstance(token, str):
+            self._send_error(400, "A retry cannot add paths")
+            return
+        with _offered_lock:
+            saved = _trash_retries.get(token)
+            if saved is None or saved[0] != identifier or saved[2] <= time.monotonic():
+                saved = None
+            else:
+                del _trash_retries[token]
+        if saved is None:
+            self._send_error(409, "This retry is no longer available. No extra files were moved.")
+            return
+
+        _, app_path, expires, pending = saved
+        try:
+            os.lstat(app_path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            self._send_error(
+                409, "Could not check whether the app returned. No extra files were moved."
+            )
+            return
+        else:
+            self._send_error(
+                409, "The app is present again. Refresh before trying another removal."
+            )
+            return
+
+        result = {"success": [], "failed": []}
+        retryable = {}
+        for path, identity in pending.items():
+            if _trash_retry_identity(path) != identity:
+                result["failed"].append(
+                    {"path": path, "error": "The original item changed or is unavailable."}
+                )
+                continue
+            moved = _trash([path])
+            result["success"].extend(moved["success"])
+            result["failed"].extend(moved["failed"])
+            if moved["failed"]:
+                retryable[path] = identity
+        if result["success"]:
+            _invalidate_apps()
+        _issue_trash_retry(identifier, app_path, expires, result, retryable)
         self._send_json(result)
 
     def _handle_reveal(self, identifier):
