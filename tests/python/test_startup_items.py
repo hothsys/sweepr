@@ -48,7 +48,6 @@ class FakeRunner:
         loaded=None,
         disabled=None,
         login_items=(),
-        dumpbtm=None,
         processes=(),
         fail=(),
     ):
@@ -56,7 +55,6 @@ class FakeRunner:
         self.loaded = loaded or {}
         self.disabled = disabled or {}
         self.login_items = login_items
-        self.dumpbtm = dumpbtm
         self.processes = processes
         self.fail = set(fail)
 
@@ -85,10 +83,6 @@ class FakeRunner:
                 for name, path, hidden in self.login_items
             )
             return 0, out, ""
-        if argv[:2] == ["sfltool", "dumpbtm"]:
-            if self.dumpbtm is None:
-                return 1, "", "sfltool: must be run as root"
-            return 0, self.dumpbtm, ""
         if tool == "ps":
             return 0, "".join(f"{pid} {comm}\n" for pid, comm in self.processes), ""
         raise AssertionError(f"unexpected command: {argv!r}")
@@ -260,80 +254,51 @@ class StartupItemsTest(unittest.TestCase):
         self.assertEqual(item["attributed_bundle_id"], "com.example.pinenotes")
         self.assertTrue(item["enabled"])
         self.assertFalse(item["running"])
-        # sfltool needs root here: partial, with the reason, no elevation.
+        # Login items are readable, but background coverage is intentionally unavailable.
         source = next(s for s in result["sources"] if s["id"] == "login_background_items")
         self.assertEqual(source["status"], "partial")
-        self.assertIn("does not request administrator access", source["note"])
+        self.assertIn("Background items are not checked", source["note"])
 
-    def test_background_items_parsed_and_deduped_with_evidence(self):
-        bundle = write_app(self.apps_dir, "Pine Notes", "com.example.pinenotes")
-        dumpbtm = (
-            " Items:\n"
-            " #1:\n"
-            "                 Name: Pine Notes\n"
-            "                 Type: app (0x2)\n"
-            "          Disposition: [enabled, allowed, visible] (0xb)\n"
-            "           Identifier: com.example.pinenotes\n"
-            f"                  URL: file://{bundle}/\n"
-            " #2:\n"
-            "                 Name: Mystery Helper\n"
-            "                 Type: agent (0x8)\n"
-            "          Disposition: [disabled, allowed] (0x9)\n"
-            "           Identifier: org.mystery.helper\n"
-            "                  URL: file:///bin/true\n"
+    def test_never_runs_background_probe_and_keeps_readable_rows(self):
+        write_plist(
+            self.user_agents / "com.example.agent.plist",
+            {"Label": "com.example.agent", "Program": "/bin/true"},
         )
-        runner = FakeRunner(login_items=[("Pine Notes", str(bundle), False)], dumpbtm=dumpbtm)
-        result = self.scan(runner)
-        pine = [i for i in result["items"] if i["name"] == "Pine Notes"]
-        self.assertEqual(len(pine), 1, "same bundle id and target dedupes")
-        self.assertIn("macOS login and background items", pine[0]["also_seen_in"])
-        mystery = self.by_name(result, "Mystery Helper")
-        self.assertFalse(mystery["enabled"])
-        self.assertEqual(mystery["attributed_app"], "unknown")
-
-    def test_unrecognized_background_format_is_not_empty_source(self):
-        runner = FakeRunner(
-            login_items=[("Pine Notes", "/bin/true", False)],
-            dumpbtm="some future format\nwith no known records\n",
+        write_plist(
+            self.daemons / "com.example.daemon.plist",
+            {"Label": "com.example.daemon", "Program": "/bin/true"},
         )
-        result = self.scan(runner)
-        source = next(s for s in result["sources"] if s["id"] == "login_background_items")
-        self.assertEqual(source["status"], "partial")
-        self.assertIn("unrecognized sfltool dumpbtm format", source["note"])
-
-    def test_recognized_empty_background_listing_is_readable(self):
-        runner = FakeRunner(dumpbtm="Records for UID 501\n Items:\n")
-        result = self.scan(runner)
-        source = next(s for s in result["sources"] if s["id"] == "login_background_items")
-        self.assertEqual(source["status"], "ok")
-        self.assertEqual(source["count"], 0)
-
-    def test_system_login_and_background_never_missing_leftovers(self):
-        dumpbtm = (
-            " Items:\n"
-            " #1:\n"
-            "                 Name: Apple Helper\n"
-            "                 Type: agent (0x8)\n"
-            "          Disposition: [enabled, allowed] (0xb)\n"
-            "           Identifier: com.apple.example.helper\n"
-            "                  URL: file:///Library/Apple/Helper/gone\n"
-        )
-        runner = FakeRunner(
-            login_items=[("Apple Login", "/Library/Apple/Login.app", False)],
-            dumpbtm=dumpbtm,
-        )
-        real_exists = startup_items._exe_exists
-        with mock.patch.object(
-            startup_items,
-            "_exe_exists",
-            lambda path: False if str(path).startswith("/Library/Apple/") else real_exists(path),
-        ):
+        runner = FakeRunner(login_items=[("Pine Notes", "/bin/true", False)])
+        for _ in range(2):  # opening and refreshing use the same scan
             result = self.scan(runner)
-        for name in ("Apple Helper", "Apple Login"):
-            item = self.by_name(result, name)
-            self.assertTrue(item["is_system"], name)
-            self.assertFalse(item["target_exists"], name)
-            self.assertFalse(item["missing_target"], name)
+            self.by_name(result, "com.example.agent")
+            self.by_name(result, "com.example.daemon")
+            self.by_name(result, "Pine Notes")
+            source = next(s for s in result["sources"] if s["id"] == "login_background_items")
+            self.assertEqual(source["status"], "partial")
+        self.assertFalse(any(call[0] in {"sfltool", "sudo"} for call in runner.calls))
+
+    def test_empty_readable_login_list_still_reports_partial(self):
+        result = self.scan(FakeRunner())
+        source = next(s for s in result["sources"] if s["id"] == "login_background_items")
+        self.assertEqual(source["status"], "partial")
+        self.assertEqual(source["count"], 0)
+        self.assertIn("Background items are not checked", source["note"])
+
+    def test_unreadable_login_list_reports_both_limits(self):
+        result = self.scan(FakeRunner(fail={"osascript"}))
+        source = next(s for s in result["sources"] if s["id"] == "login_background_items")
+        self.assertEqual(source["status"], "could_not_read")
+        self.assertIn("Login items could not be read", source["error"])
+        self.assertIn("Background items are not checked", source["error"])
+
+    def test_system_login_never_flagged_as_missing_leftover(self):
+        runner = FakeRunner(login_items=[("Apple Login", "/Library/Apple/Login.app", False)])
+        with mock.patch.object(startup_items, "_exe_exists", return_value=False):
+            item = self.by_name(self.scan(runner), "Apple Login")
+        self.assertTrue(item["is_system"])
+        self.assertFalse(item["target_exists"])
+        self.assertFalse(item["missing_target"])
 
     def test_same_target_alone_does_not_dedupe(self):
         write_plist(
