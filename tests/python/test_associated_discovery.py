@@ -1,8 +1,8 @@
 import sys
 import tempfile
 import unittest
-from pathlib import Path
 from contextlib import ExitStack
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -39,27 +39,21 @@ class AssociatedDiscoveryTest(unittest.TestCase):
         (self.home / "Documents" / "CatalogApp.app").mkdir()
         (self.home / "Pictures" / "com.example.catalog.backup").mkdir()
         (self.home / "Movies" / "catalog").mkdir()
-        self.assertEqual(
-            _discover_candidates("com.example.catalog", "CatalogApp", self.home), []
-        )
+        self.assertEqual(_discover_candidates("com.example.catalog", "CatalogApp", self.home), [])
         # No bundle id means no reliable identifier, so no candidates.
         self.assertEqual(_discover_candidates(None, "CatalogApp", self.home), [])
 
     def test_nested_matches_hidden(self):
         (self.home / "Documents" / "stuff").mkdir()
         (self.home / "Documents" / "stuff" / "com.example.catalog").mkdir()
-        self.assertEqual(
-            _discover_candidates("com.example.catalog", "CatalogApp", self.home), []
-        )
+        self.assertEqual(_discover_candidates("com.example.catalog", "CatalogApp", self.home), [])
 
     def test_symlinked_root_outside_scope_skipped(self):
         outside = self.home / "outside"
         (outside / "com.example.catalog").mkdir(parents=True)
         (self.home / "Documents").rmdir()
         (self.home / "Documents").symlink_to(outside, target_is_directory=True)
-        self.assertEqual(
-            _discover_candidates("com.example.catalog", "CatalogApp", self.home), []
-        )
+        self.assertEqual(_discover_candidates("com.example.catalog", "CatalogApp", self.home), [])
 
     def test_symlinked_candidate_skipped(self):
         target = self.home / "elsewhere"
@@ -67,9 +61,7 @@ class AssociatedDiscoveryTest(unittest.TestCase):
         (self.home / "Documents" / "com.example.catalog").symlink_to(
             target, target_is_directory=True
         )
-        self.assertEqual(
-            _discover_candidates("com.example.catalog", "CatalogApp", self.home), []
-        )
+        self.assertEqual(_discover_candidates("com.example.catalog", "CatalogApp", self.home), [])
 
     def test_standard_folders_never_candidates(self):
         self.assertEqual(_discover_candidates("Documents", "Documents", self.home), [])
