@@ -62,4 +62,4 @@ Some of these locations are protected by macOS privacy controls (TCC), for examp
 
 ## Opt-in discovery outside the usual folders
 
-The Associated Files section has an opt-in toggle to also look for app data outside the usual folders. It checks only direct children of the home root and of Documents, Pictures, and Movies, and only distinctive exact matches: the full bundle id or the app name as the whole folder name. Partial or similar names are not shown, and there is no recursive home scan. Matches are labeled "possible user work", start unchecked, and are never moved unless explicitly selected.
+The Associated Files section has an opt-in toggle to also look for app data outside the usual folders. It checks only direct children of the home root and of Documents, Pictures, and Movies, and only a folder named exactly with the full bundle id. The app name alone is not enough evidence, partial or similar names are not shown, and there is no recursive home scan. A folder such as Documents that links to somewhere else is skipped rather than followed. Matches are labeled "possible user work", start unchecked, and are never moved unless explicitly selected.

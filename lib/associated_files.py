@@ -269,34 +269,45 @@ def _discover_candidates(bundle_id, app_name, home):
     """Opt-in shallow discovery outside ~/Library (#106).
 
     Only direct children of the home root and Documents/Pictures/Movies,
-    and only distinctive exact matches: the full bundle id, or the app
-    name (spaces optional) as the whole entry name. A similar or partial
-    name is a weak match and stays hidden. Candidates may contain user
-    work, so they are flagged and start unchecked in the UI.
+    and only the full bundle id as the whole entry name. The app name
+    alone, with or without a suffix stripped, is a weak match and stays
+    hidden, so an app with no bundle id gets no candidates. Roots and
+    candidates are checked on resolved paths: a root that resolves
+    outside its approved place (for example a symlinked Documents
+    folder) is skipped, and a candidate must resolve to a direct child
+    of its root. Candidates may contain user work, so they are flagged
+    and start unchecked in the UI.
     """
-    names = set()
-    if bundle_id:
-        names.add(bundle_id.lower())
-    if app_name and len(app_name) >= 4:
-        names.add(app_name.lower())
-        names.add(app_name.replace(" ", "").lower())
-    if not names:
+    if not bundle_id:
+        return []
+    wanted = bundle_id.lower()
+    try:
+        home_resolved = home.resolve()
+    except OSError:
         return []
     found = []
-    for folder in [home, *(home / name for name in DISCOVERY_FOLDERS)]:
+    roots = [home_resolved, *(home_resolved / name for name in DISCOVERY_FOLDERS)]
+    for root in roots:
         try:
-            entries = list(folder.iterdir())
+            if root.resolve() != root or not root.is_dir():
+                continue
+            entries = list(root.iterdir())
         except OSError:
             continue
         for entry in entries:
             if entry.name in NEVER_CANDIDATES or entry.name.startswith("."):
                 continue
-            stem = entry.name.rsplit(".", 1)[0] if "." in entry.name else entry.name
-            if entry.name.lower() not in names and stem.lower() not in names:
+            if entry.name.lower() != wanted:
                 continue
             if entry.is_symlink():
                 continue
-            item = _file_entry(str(entry.resolve()), "Possible user data", [])
+            try:
+                resolved = entry.resolve()
+            except OSError:
+                continue
+            if resolved.parent != root:
+                continue
+            item = _file_entry(str(resolved), "Possible user data", [])
             item["candidate"] = True
             found.append(item)
     return found
