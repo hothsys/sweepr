@@ -1,5 +1,5 @@
-// Read-only checks of the Applications tab. No test clicks Remove: the removal
-// guards are covered by the unit tests, not here.
+// Applications tab integration. Trash requests in these specs are always
+// intercepted; nothing is moved. Server-side guards have separate unit tests.
 const { test, expect } = require("../support/fixtures");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -88,3 +88,73 @@ test("opt-in discovery candidate starts unchecked and out of the total", async (
     fs.rmSync(candidateDir, { recursive: true, force: true });
   }
 });
+
+for (const outcome of ["mixed", "all failed", "all moved"]) {
+  test(`trash ${outcome} reports the actual result`, async ({ page }) => {
+    const requests = [];
+    const app = APPS.find((entry) => entry.name === "Pine Notes");
+    const appPath = path.join(FAKE_HOME, "Applications", `${app.name}.app`);
+    await page.route("**/api/apps/*/trash", async (route) => {
+      const payload = route.request().postDataJSON();
+      requests.push(payload);
+      if (requests.length > 1) {
+        await route.fulfill({
+          json: {
+            success: outcome === "all failed" ? [appPath, ...payload.file_paths] : [requests[0].file_paths[0]],
+            failed: [],
+          },
+        });
+        return;
+      }
+      const first = payload.file_paths[0];
+      const failed = outcome === "all moved" ? [] : [{ path: first, error: "Modeled failure" }];
+      if (outcome === "all failed") failed.push({ path: appPath, error: "App stayed" });
+      await route.fulfill({
+        json: {
+          success: outcome === "all failed"
+            ? []
+            : [appPath, ...payload.file_paths.filter((file) => !failed.some((item) => item.path === file))],
+          failed,
+          ...(outcome === "mixed" ? { retry_token: "fixture-token", retry_paths: [first] } : {}),
+        },
+      });
+    });
+    await page.goto("/");
+    const row = page.locator("#appList .app-item", { hasText: app.name });
+    await row.click();
+    await expect(page.locator('#detailPanel input[type="checkbox"]:checked').first()).toBeVisible();
+    await page.locator("#detailPanel .btn-trash").click();
+    await page.locator(".modal-overlay .btn-confirm").click();
+    if (outcome === "all moved") {
+      await expect(row).toHaveCount(0);
+      await expect(page.locator("#toast")).toHaveClass(/success/);
+      return;
+    }
+    await expect(row).toBeVisible();
+    await expect(page.locator("#detailPanel")).toContainText("Modeled failure");
+    await expect(page.locator("#toast")).toHaveClass(outcome === "mixed" ? /partial/ : /error/);
+    if (outcome === "all failed") {
+      await expect(page.locator("#detailPanel")).toContainText("App stayed");
+    } else {
+      await expect(page.locator("#detailPanel")).toContainText("Partly moved to Trash");
+      await page.route("**/api/apps/refresh", async (route) => {
+        const reply = await route.fetch();
+        const result = await reply.json();
+        result.apps = result.apps.filter((item) => item.path !== appPath);
+        await route.fulfill({ response: reply, json: result });
+      });
+      await Promise.all([
+        page.waitForResponse((res) => res.url().endsWith("/api/apps/refresh")),
+        page.getByRole("button", { name: "Refresh", exact: true }).click(),
+      ]);
+      await expect(row).toContainText("App moved");
+      await expect(page.locator("#detailPanel")).toContainText("Modeled failure");
+    }
+    await page.locator("#detailPanel .btn-trash").click();
+    await page.locator(".modal-overlay .btn-confirm").click();
+    await expect(row).toHaveCount(0);
+    expect(requests[1]).toEqual(outcome === "mixed"
+      ? { retry_token: "fixture-token" }
+      : { include_app: true, file_paths: [requests[0].file_paths[0]] });
+  });
+}
