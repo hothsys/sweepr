@@ -3,7 +3,7 @@
 # apps, and paths that were not offered for the app. They use fake folders and fake app
 # bundles, and the Trash call is replaced, so nothing real is touched.
 #
-# macOS runner: the guards deal with macOS paths and app bundles.
+# Ubuntu runner: these tests use fake folders and app bundles to exercise macOS paths.
 # Advisory for now: it reports on every PR, and becomes a required check only after a few
 # green runs. That flip is The Boss's call.
 name: tests
@@ -18,15 +18,6 @@ permissions:
 
 jobs:
   unit:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - run: python3 -m unittest discover -s tests/python -v
-
-  unit-ubuntu:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
