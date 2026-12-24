@@ -18,7 +18,7 @@ let _storageViewWired = false;
 let _storageLastSort = 0; // when the list was last fully re-sorted
 const STORAGE_RESORT_MS = 2500; // between progress ticks, patch sizes in place instead
 
-let storageViewEl, storageItemsEl, storageCrumbEl, storageSearchEl, storageSortEl;
+let storageViewEl, storageItemsEl, storageCrumbEl, storageSearchEl, storageSortEl, storageRefreshEl;
 
 function _initStorageView() {
   if (_storageViewWired) return;
@@ -30,9 +30,11 @@ function _initStorageView() {
   storageSortEl = document.getElementById("storageSort");
 
   document.getElementById("storageBack").addEventListener("click", closeStorageMode);
-  document.getElementById("storageRefresh").addEventListener("click", () => {
-    if (!storagePath) fetchStorage();
-    else openStorageDir(storagePath);
+  storageRefreshEl = document.getElementById("storageRefresh");
+  storageRefreshEl.addEventListener("click", () => {
+    if (storageRefreshEl.disabled) return;
+    if (!storagePath) fetchStorage(true);
+    else openStorageDir(storagePath, { refresh: true });
   });
   storageSearchEl.addEventListener("input", debounce(_renderStorageCurrent, 150));
   storageSortEl.addEventListener("change", _renderStorageCurrent);
@@ -92,27 +94,37 @@ function _storageBack() {
   else fetchStorage();
 }
 
-async function fetchStorage() {
+async function fetchStorage(refresh = false) {
   const gen = ++storageGen;
+  clearTimeout(_storagePollTimer);
+  storageRefreshEl.disabled = true;
   storagePath = null;
   selectedStorage = null;
   storageCrumbEl.innerHTML = "";
   storageItemsEl.innerHTML =
     '<div class="loading-files"><span class="spinner"></span> Loading storage locations...</div>';
   try {
-    const data = await fetchJson("/api/storage/roots");
+    const data = refresh
+      ? await postJson("/api/storage/roots", {})
+      : await fetchJson("/api/storage/roots");
     if (gen !== storageGen || !storageOpen) return;
     storageRoots = data.roots || [];
     renderStorageRoots();
+    if (!refresh) storageRefreshEl.disabled = false;
     pollStorageRoots(gen);
   } catch (e) {
-    if (gen === storageGen)
+    if (gen === storageGen && storageOpen) {
+      storageRefreshEl.disabled = false;
       storageItemsEl.innerHTML = `<div class="loading-files">Failed to load storage: ${escHtml(e.message)}</div>`;
+    }
   }
 }
 
 async function pollStorageRoots(gen) {
-  if (storageRoots.every((r) => !r.scanning)) return;
+  if (storageRoots.every((r) => !r.scanning)) {
+    storageRefreshEl.disabled = false;
+    return;
+  }
   await new Promise((r) => {
     _storagePollTimer = setTimeout(r, 900);
   });
@@ -128,8 +140,9 @@ async function pollStorageRoots(gen) {
   pollStorageRoots(gen);
 }
 
-async function openStorageDir(path, isRestore) {
+async function openStorageDir(path, { refresh = false, restore = false } = {}) {
   const gen = ++storageGen;
+  storageRefreshEl.disabled = true;
   const prevPath = storagePath;
   clearTimeout(_storagePollTimer);
   const leaf = path.slice(path.lastIndexOf("/") + 1) || path;
@@ -139,12 +152,12 @@ async function openStorageDir(path, isRestore) {
     "...</div>";
   let data;
   try {
-    data = await postJson("/api/storage/list", { path });
+    data = await postJson("/api/storage/list", refresh ? { path, refresh } : { path });
   } catch (e) {
     if (gen !== storageGen || !storageOpen) return;
     showToast(`Cannot open folder: ${e.message}`, "error");
     // Put back whatever was showing before instead of leaving the spinner up
-    if (prevPath && !isRestore) openStorageDir(prevPath, true);
+    if (prevPath && !restore) openStorageDir(prevPath, { restore: true });
     else fetchStorage();
     return;
   }
@@ -159,18 +172,24 @@ async function openStorageDir(path, isRestore) {
     if (e.is_dir) storageSizes[e.path] = e.size;
   }
   renderStorageDir();
+  if (!refresh || storageComplete) storageRefreshEl.disabled = false;
   if (!storageComplete) pollStorageProgress(data.path, gen, 0);
 }
 
 async function pollStorageProgress(path, gen, failures) {
+  if (gen !== storageGen || !storageOpen || storagePath !== path) return;
   clearTimeout(_storagePollTimer);
   let data;
   try {
     data = await postJson("/api/storage/progress", { path });
   } catch {
     if (gen !== storageGen || !storageOpen || storagePath !== path) return;
-    if (failures < 5)
+    if (failures < 5) {
       _storagePollTimer = setTimeout(() => pollStorageProgress(path, gen, failures + 1), 1500);
+    } else {
+      storageRefreshEl.disabled = false;
+      showToast("Could not finish loading storage sizes. Try Refresh again.", "error");
+    }
     return;
   }
   if (gen !== storageGen || !storageOpen || storagePath !== path) return;
@@ -182,6 +201,7 @@ async function pollStorageProgress(path, gen, failures) {
     }
   }
   storageComplete = !!data.complete;
+  if (storageComplete) storageRefreshEl.disabled = false;
   if (storageComplete || Date.now() - _storageLastSort > STORAGE_RESORT_MS) renderStorageDir();
   else if (changed) _patchStorageSizes();
   if (!storageComplete) {
@@ -194,7 +214,7 @@ function _patchStorageSizes() {
   for (const row of storageItemsEl.querySelectorAll('.app-item.storage[data-isdir="1"]')) {
     const size = storageSizes[row.dataset.path];
     const cell = row.querySelector(".app-size");
-    if (cell && size) cell.textContent = formatBytes(size);
+    if (cell && size != null) cell.textContent = formatBytes(size);
   }
   const summary = storageItemsEl.querySelector(".storage-summary");
   if (summary) {

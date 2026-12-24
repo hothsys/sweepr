@@ -87,6 +87,7 @@ _sizes_total = 0
 # path -> {"sizes": {child_path: bytes}, "complete": bool, "mtime": float|None,
 #          "total": int|None, "computed_at": float}
 _storage_cache = {}
+_storage_refresh_pending = set()  # one follow-up per path already being scanned
 _storage_lock = threading.Lock()
 _storage_scanning = set()
 _STORAGE_TTL = 60  # seconds a completed scan is trusted even if mtime shifts
@@ -332,26 +333,41 @@ def _storage_scan(path):
                 entry["sizes"][child] = size
 
     try:
-        total = stream_dir_sizes(path, on_child)
-        try:
-            mtime = os.stat(path).st_mtime
-        except OSError:
-            mtime = None
-        with _storage_lock:
-            entry = _storage_cache.setdefault(
-                path,
-                {"sizes": {}, "complete": False, "mtime": None, "total": None, "computed_at": 0},
-            )
-            if total is None:
-                total = sum(entry["sizes"].values())
-            entry["complete"] = True
-            entry["mtime"] = mtime
-            entry["total"] = total
-            entry["computed_at"] = time.time()
+        while True:
+            total = stream_dir_sizes(path, on_child)
+            try:
+                mtime = os.stat(path).st_mtime
+            except OSError:
+                mtime = None
+            with _storage_lock:
+                if path in _storage_refresh_pending:
+                    # The old walk may predate Refresh. Start one follow-up, without
+                    # publishing "complete" until that newer walk finishes.
+                    _storage_refresh_pending.remove(path)
+                    _storage_cache[path] = _new_storage_entry()
+                    continue
+                entry = _storage_cache[path]
+                if total is None:
+                    total = sum(entry["sizes"].values())
+                entry.update(complete=True, mtime=mtime, total=total, computed_at=time.time())
+                _storage_scanning.discard(path)
+                break
         log.info("_storage_scan: %s complete (%.1f MB)", path, (total or 0) / 1024 / 1024)
-    finally:
+    except Exception:
         with _storage_lock:
             _storage_scanning.discard(path)
+            _storage_refresh_pending.discard(path)
+        raise
+
+
+def _new_storage_entry(previous_sizes=None):
+    return {
+        "sizes": dict(previous_sizes or {}),
+        "complete": False,
+        "mtime": None,
+        "total": None,
+        "computed_at": 0,
+    }
 
 
 def _evict_storage_cache_locked(keep):
@@ -373,12 +389,12 @@ def _evict_storage_cache_locked(keep):
         del _storage_cache[k]
 
 
-def _ensure_storage_scan(path):
+def _ensure_storage_scan(path, *, refresh=False):
     """Return a fresh cached entry for `path`, or start a background scan.
 
     Fresh means a completed scan whose directory mtime is unchanged, or that
     finished within the last _STORAGE_TTL seconds (avoids constant rescans of
-    busy directories like ~/Library).
+    busy directories like ~/Library). Explicit refresh bypasses that cache.
     """
     # Only the scope trees are ever sized; anything else gets no scan
     resolved = os.path.realpath(path)
@@ -396,24 +412,20 @@ def _ensure_storage_scan(path):
         return None
     with _storage_lock:
         cached = _storage_cache.get(path)
-        if cached and cached["complete"]:
+        if cached and cached["complete"] and not refresh:
             age = time.time() - cached["computed_at"]
             fresh = age < _STORAGE_TTL or (cached["mtime"] == mtime and age < _STORAGE_MAX_AGE)
             if fresh:
                 return cached
         if path in _storage_scanning:
+            if refresh:
+                _storage_refresh_pending.add(path)
             return cached
         _storage_scanning.add(path)
-        # Keep the previous sizes visible while rescanning instead of blanking
-        # every folder to 0; pop and re-insert so FIFO eviction sees it as newest
+        # Ordinary navigation can show cached sizes while rescanning. An explicit
+        # refresh must not carry old child sizes into the completed result.
         old = _storage_cache.pop(path, None)
-        _storage_cache[path] = {
-            "sizes": dict(old["sizes"]) if old else {},
-            "complete": False,
-            "mtime": None,
-            "total": None,
-            "computed_at": 0,
-        }
+        _storage_cache[path] = _new_storage_entry(old["sizes"] if old and not refresh else None)
         _evict_storage_cache_locked(keep=path)
     threading.Thread(target=_storage_scan, args=(path,), daemon=True).start()
     return None
@@ -482,13 +494,7 @@ def _warm_storage_roots():
             if p in _storage_scanning:
                 return
             _storage_scanning.add(p)
-            _storage_cache[p] = {
-                "sizes": {},
-                "complete": False,
-                "mtime": None,
-                "total": None,
-                "computed_at": 0,
-            }
+            _storage_cache[p] = _new_storage_entry()
         _storage_scan(p)
 
     # Each root gets its own `du` so a fast root (Documents) resolves in well under
@@ -671,39 +677,7 @@ class RequestHandler(BaseHTTPRequestHandler):
         elif path == "/api/orphans":
             self._handle_orphans()
         elif path == "/api/storage/roots":
-            roots = get_roots()
-            home = str(Path.home())
-            for r in roots:
-                with _storage_lock:
-                    missing = r["path"] not in _storage_cache
-                if missing:  # e.g. a root created after startup
-                    _ensure_storage_scan(r["path"])
-            with _storage_lock:
-                # Sum of already-finished home subfolders, used to seed Home's
-                # partial so it climbs immediately instead of sitting on a spinner
-                # while its own (slow) walk of ~/Library finishes.
-                home_child_total = sum(
-                    c["total"]
-                    for r in roots
-                    for c in [_storage_cache.get(r["path"])]
-                    if c and c["complete"] and r["path"].startswith(home + os.sep)
-                )
-                for r in roots:
-                    p = r["path"]
-                    c = _storage_cache.get(p)
-                    if c and c["complete"]:
-                        r["size"] = c["total"]
-                        r["scanning"] = False
-                    else:
-                        # Live partial: subfolders report as they finish, so show a
-                        # growing total instead of a dead spinner for slow roots.
-                        partial = sum(c["sizes"].values()) if c and c["sizes"] else 0
-                        if p == home:
-                            partial = max(partial, home_child_total)
-                        r["size"] = partial if partial > 0 else None
-                        r["scanning"] = True
-            log.debug("GET /api/storage/roots → %d roots", len(roots))
-            self._send_json({"roots": roots})
+            self._handle_storage_roots()
         else:
             log.warning("GET %s → 404", path)
             self._send_error(404, "Not found")
@@ -730,6 +704,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._handle_agent_trash()
         elif path == "/api/orphans/trash":
             self._handle_orphan_trash()
+        elif path == "/api/storage/roots":
+            self._handle_storage_roots(refresh=True)
         elif path == "/api/storage/list":
             self._handle_storage_list()
         elif path == "/api/storage/progress":
@@ -1236,6 +1212,41 @@ class RequestHandler(BaseHTTPRequestHandler):
             return None
         return str(Path(raw))
 
+    def _handle_storage_roots(self, *, refresh=False):
+        roots = get_roots()
+        home = str(Path.home())
+        for r in roots:
+            with _storage_lock:
+                missing = r["path"] not in _storage_cache
+            if refresh or missing:  # e.g. a root created after startup
+                _ensure_storage_scan(r["path"], refresh=refresh)
+        with _storage_lock:
+            # Sum of already-finished home subfolders, used to seed Home's
+            # partial so it climbs immediately instead of sitting on a spinner
+            # while its own (slow) walk of ~/Library finishes.
+            home_child_total = sum(
+                c["total"]
+                for r in roots
+                for c in [_storage_cache.get(r["path"])]
+                if c and c["complete"] and r["path"].startswith(home + os.sep)
+            )
+            for r in roots:
+                p = r["path"]
+                c = _storage_cache.get(p)
+                if c and c["complete"]:
+                    r["size"] = c["total"]
+                    r["scanning"] = False
+                else:
+                    # Live partial: subfolders report as they finish, so show a
+                    # growing total instead of a dead spinner for slow roots.
+                    partial = sum(c["sizes"].values()) if c and c["sizes"] else 0
+                    if p == home:
+                        partial = max(partial, home_child_total)
+                    r["size"] = partial if partial > 0 else None
+                    r["scanning"] = True
+        log.debug("storage roots → %d roots (refresh=%s)", len(roots), refresh)
+        self._send_json({"roots": roots})
+
     def _handle_storage_list(self):
         norm = self._body_path()
         if not norm:
@@ -1252,7 +1263,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send_error(403, "Directory not accessible")
             return
 
-        _ensure_storage_scan(resolved)
+        _ensure_storage_scan(resolved, refresh=self._body.get("refresh") is True)
         with _storage_lock:
             c = _storage_cache.get(resolved) or {}
             sizes = dict(c.get("sizes", {}))
