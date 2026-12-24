@@ -1,7 +1,9 @@
 // Read-only checks of the Applications tab. No test clicks Remove: the removal
 // guards are covered by the unit tests, not here.
 const { test, expect } = require("../support/fixtures");
-const { APPS } = require("../support/fake-home");
+const fs = require("node:fs");
+const path = require("node:path");
+const { APPS, FAKE_HOME } = require("../support/fake-home");
 
 test("health endpoint answers", async ({ request }) => {
   const res = await request.get("/api/health");
@@ -62,4 +64,27 @@ test("storage view opens and returns", async ({ page }) => {
   await expect(page.locator("#storageItems .app-item").first()).toBeVisible();
   await page.locator("#storageBack").click();
   await expect(page.locator("#storageView")).toBeHidden();
+});
+
+test("opt-in discovery candidate starts unchecked and out of the total", async ({ page }) => {
+  // A bundle-id folder in Documents, created for this test only so the
+  // shared fake home (and its screenshots) stay unchanged.
+  const candidateDir = path.join(FAKE_HOME, "Documents", "com.example.pinenotes");
+  fs.mkdirSync(candidateDir, { recursive: true });
+  fs.writeFileSync(path.join(candidateDir, "export.txt"), "candidate\n".repeat(2000));
+  try {
+    await page.goto("/");
+    await page.locator("#appList .app-item", { hasText: "Pine Notes" }).click();
+    await expect(page.locator(".detail-title")).toHaveText("Pine Notes");
+    // Default scan does not run discovery.
+    await expect(page.locator(".file-path", { hasText: "possible user work" })).toHaveCount(0);
+    const totalBefore = await page.locator(".total-size span").innerText();
+    await page.locator("#discoverToggle").check();
+    const candidate = page.locator(".file-item", { hasText: "possible user work" });
+    await expect(candidate).toHaveCount(1);
+    await expect(candidate.locator('input[type="checkbox"]')).not.toBeChecked();
+    await expect(page.locator(".total-size span")).toHaveText(totalBefore);
+  } finally {
+    fs.rmSync(candidateDir, { recursive: true, force: true });
+  }
 });

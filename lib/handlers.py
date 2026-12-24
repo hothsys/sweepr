@@ -629,7 +629,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._handle_icon(identifier)
         elif path.startswith("/api/apps/") and path.endswith("/files"):
             identifier = path[len("/api/apps/") : -len("/files")]
-            self._handle_files(identifier)
+            discover = parse_qs(urlsplit(self.path).query).get("discover") == ["1"]
+            self._handle_files(identifier, discover=discover)
         elif path.startswith("/api/apps/") and path.endswith("/running"):
             identifier = path[len("/api/apps/") : -len("/running")]
             self._handle_running(identifier)
@@ -732,14 +733,16 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(png_data)
 
-    def _handle_files(self, identifier):
+    def _handle_files(self, identifier, discover=False):
         app = find_app(identifier)
         if not app:
             log.warning("_handle_files: app not found for %s", identifier)
             self._send_error(404, "App not found")
             return
         log.info("_handle_files: searching associated files for '%s'", app["name"])
-        files = find_associated_files(app["bundle_id"], app["name"], app["path"], _other_apps(app))
+        files = find_associated_files(
+            app["bundle_id"], app["name"], app["path"], _other_apps(app), discover=discover
+        )
         with _offered_lock:
             _offered_files[app["path"]] = {f["path"] for f in files if not f.get("protected")}
         total = sum(f["size"] for f in files)

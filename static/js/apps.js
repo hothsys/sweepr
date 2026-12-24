@@ -1,3 +1,10 @@
+let discoverOutsideLibrary = false;
+
+async function toggleDiscovery(on) {
+  discoverOutsideLibrary = on;
+  if (selectedApp) await selectApp(appIdentifier(selectedApp));
+}
+
 // ── Applications tab ──
 
 async function fetchApps(refresh) {
@@ -120,7 +127,9 @@ async function selectApp(id) {
   let files = [];
   try {
     const [filesData, runningData] = await Promise.all([
-      fetchJson(`/api/apps/${encodeURIComponent(id)}/files`),
+      fetchJson(
+        `/api/apps/${encodeURIComponent(id)}/files${discoverOutsideLibrary ? "?discover=1" : ""}`,
+      ),
       fetchJson(`/api/apps/${encodeURIComponent(id)}/running`),
     ]);
     files = filesData.files || [];
@@ -319,10 +328,11 @@ function renderDetail() {
       // Files also used by another installed copy of the app start unchecked;
       // containers macOS protects can't be removed at all
       const shared = f.shared_with?.length;
+      const candidate = f.candidate;
       filesHtml += `<div class="file-item">
-        <input type="checkbox" ${f.protected ? "disabled" : shared ? "" : "checked"} data-idx="${i}">
+        <input type="checkbox" ${f.protected ? "disabled" : shared || candidate ? "" : "checked"} data-idx="${i}">
         <span class="file-category">${escHtml(f.category)}</span>
-        <span class="file-path">${escHtml(shortenPath(f.path))}${trashHint(f.path)}${shared ? ` <span class="dep-badge" title="Also used by ${escHtml(f.shared_with.join(", "))}">shared</span>` : ""}${f.protected ? ` <span class="dep-badge" title="macOS doesn&#39;t let other programs, Finder included, remove another app&#39;s container. It&#39;s harmless to leave; to remove it, give your terminal app Full Disk Access, delete it from there, then turn that access off.">protected by macOS</span>` : ""}</span>
+        <span class="file-path">${escHtml(shortenPath(f.path))}${trashHint(f.path)}${shared ? ` <span class="dep-badge" title="Also used by ${escHtml(f.shared_with.join(", "))}">shared</span>` : ""}${candidate ? ` <span class="dep-badge" title="Found outside the usual app folders. This may contain your own work, so it starts unchecked.">possible user work</span>` : ""}${f.protected ? ` <span class="dep-badge" title="macOS doesn&#39;t let other programs, Finder included, remove another app&#39;s container. It&#39;s harmless to leave; to remove it, give your terminal app Full Disk Access, delete it from there, then turn that access off.">protected by macOS</span>` : ""}</span>
         <span class="file-size">${formatBytes(f.size)}</span>
       </div>`;
     }
@@ -332,7 +342,7 @@ function renderDetail() {
   // Computed from the data, not the DOM: the panel still holds the previous app's
   // checkboxes at this point, whose indexes may not exist in associatedFiles
   const totalSelected = associatedFiles
-    .filter((f) => !f.protected && !f.shared_with?.length)
+    .filter((f) => !f.protected && !f.shared_with?.length && !f.candidate)
     .reduce((sum, f) => sum + (f.size || 0), 0);
   const canTrash = !app.is_system && !app.is_self && !isRemoving;
 
@@ -361,6 +371,10 @@ function renderDetail() {
       Associated Files
       <span style="font-weight:400;font-size: 15px;color:#86868b">${associatedFiles.length} item${associatedFiles.length !== 1 ? "s" : ""}</span>
     </div>
+    <label style="display:block;margin:6px 0;font-size:14px;color:#86868b">
+      <input type="checkbox" id="discoverToggle" ${discoverOutsideLibrary ? "checked" : ""} onchange="toggleDiscovery(this.checked)">
+      Also look for app data outside the usual folders (may include your own work; starts unchecked)
+    </label>
     ${filesHtml}
     ${
       app.uninstaller

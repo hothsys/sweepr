@@ -61,7 +61,7 @@ GENERIC_TAILS = {
 MIN_TAIL_LEN = 5
 
 
-def find_associated_files(bundle_id, app_name, app_path, other_apps=()):
+def find_associated_files(bundle_id, app_name, app_path, other_apps=(), discover=False, home=None):
     """other_apps: the rest of the installed apps (dicts with bundle_id, name, path),
     used to avoid offering another app's data or the other app itself."""
     t0 = time.time()
@@ -164,6 +164,12 @@ def find_associated_files(bundle_id, app_name, app_path, other_apps=()):
             seen_paths.add(link)
             results.append(_file_entry(link, "Command-line Tools", sharing_apps))
 
+    if discover:
+        for entry in _discover_candidates(bundle_id, app_name, home or HOME):
+            if entry["path"] not in seen_paths and entry["path"] != app_path_resolved:
+                seen_paths.add(entry["path"])
+                results.append(entry)
+
     results.sort(key=lambda r: r["category"])
     total_size = sum(r["size"] for r in results)
     log.info(
@@ -242,3 +248,66 @@ def _mdfind_search(bundle_id, app_path_resolved):
     except OSError as e:
         log.warning("_mdfind_search: failed for %s: %s", bundle_id, e)
         return []
+
+
+DISCOVERY_FOLDERS = ("Documents", "Pictures", "Movies")
+# Standard home folders are containers, never candidates themselves
+NEVER_CANDIDATES = {
+    "Applications",
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Library",
+    "Movies",
+    "Music",
+    "Pictures",
+    "Public",
+}
+
+
+def _discover_candidates(bundle_id, app_name, home):
+    """Opt-in shallow discovery outside ~/Library (#106).
+
+    Only direct children of the home root and Documents/Pictures/Movies,
+    and only the full bundle id as the whole entry name. The app name
+    alone, with or without a suffix stripped, is a weak match and stays
+    hidden, so an app with no bundle id gets no candidates. Roots and
+    candidates are checked on resolved paths: a root that resolves
+    outside its approved place (for example a symlinked Documents
+    folder) is skipped, and a candidate must resolve to a direct child
+    of its root. Candidates may contain user work, so they are flagged
+    and start unchecked in the UI.
+    """
+    if not bundle_id:
+        return []
+    wanted = bundle_id.lower()
+    try:
+        home_resolved = home.resolve()
+    except OSError:
+        return []
+    found = []
+    roots = [home_resolved, *(home_resolved / name for name in DISCOVERY_FOLDERS)]
+    for root in roots:
+        try:
+            if root.resolve() != root or not root.is_dir():
+                continue
+            entries = list(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name in NEVER_CANDIDATES or entry.name.startswith("."):
+                continue
+            if entry.name.lower() != wanted:
+                continue
+            if entry.is_symlink() or not entry.is_dir():
+                continue
+            try:
+                resolved = entry.resolve()
+            except OSError:
+                continue
+            if resolved.parent != root:
+                continue
+            item = _file_entry(str(resolved), "Possible user data", [])
+            item["candidate"] = True
+            found.append(item)
+    return found
