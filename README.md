@@ -18,7 +18,14 @@ cd sweepr
 ./server.sh start
 ```
 
-The browser opens automatically. Stop with `./server.sh stop` (`status` and `logs` work too).
+The browser opens after the launcher verifies the server. Running `./server.sh start` again
+reuses the current server. After a code update, it asks before restarting a verified server
+from the same checkout. Declining (or running without a terminal) leaves it alone. If the
+listener cannot be verified, it is left alone; check which app owns the port. A Sweepr server
+started before revision reporting was added will need to be stopped separately from the checkout
+that started it before launching this version.
+
+Stop with `./server.sh stop` (`status` and `logs` work too).
 
 To start Sweepr at login and add it to your Applications folder, run `bash launchagent/install.sh` (undo with `bash launchagent/uninstall.sh`). See [Running as a service](docs/service.md) for details.
 
