@@ -22,7 +22,7 @@ Each module is single-purpose and has no framework dependencies.
 | `brew_scanner.py` | List and uninstall Homebrew formulae and casks (quick list plus background detail pass) |
 | `npm_scanner.py` | List and uninstall globally installed npm packages |
 | `launchagent_scanner.py` | Enumerate LaunchAgents/LaunchDaemons, flag stale and failing ones, unload a job with `launchctl bootout` |
-| `startup_items.py` | Read-only inventory of startup sources (launchd plists, login and background items) with per-source degradation; never writes or elevates |
+| `startup_items.py` | Read-only inventory of startup sources (launchd plists and readable login items) with per-source degradation; never writes or elevates |
 | `storage_scanner.py` | Lazily size directories with streaming `du`, list children, guard scope |
 | `icons.py` | Extract a PNG icon from each app's `.icns` (falling back to `sips`), with a bounded in-memory cache keyed by app path |
 | `trash.py` | Move paths to `~/.Trash`, detect and quit running apps, find and remove their Login Items, guard protected paths |
