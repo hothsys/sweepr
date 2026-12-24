@@ -61,7 +61,7 @@ GENERIC_TAILS = {
 MIN_TAIL_LEN = 5
 
 
-def find_associated_files(bundle_id, app_name, app_path, other_apps=()):
+def find_associated_files(bundle_id, app_name, app_path, other_apps=(), discover=False, home=None):
     """other_apps: the rest of the installed apps (dicts with bundle_id, name, path),
     used to avoid offering another app's data or the other app itself."""
     t0 = time.time()
@@ -164,6 +164,12 @@ def find_associated_files(bundle_id, app_name, app_path, other_apps=()):
             seen_paths.add(link)
             results.append(_file_entry(link, "Command-line Tools", sharing_apps))
 
+    if discover:
+        for entry in _discover_candidates(bundle_id, app_name, home or HOME):
+            if entry["path"] not in seen_paths and entry["path"] != app_path_resolved:
+                seen_paths.add(entry["path"])
+                results.append(entry)
+
     results.sort(key=lambda r: r["category"])
     total_size = sum(r["size"] for r in results)
     log.info(
@@ -242,3 +248,48 @@ def _mdfind_search(bundle_id, app_path_resolved):
     except OSError as e:
         log.warning("_mdfind_search: failed for %s: %s", bundle_id, e)
         return []
+
+
+DISCOVERY_FOLDERS = ("Documents", "Pictures", "Movies")
+# Standard home folders are containers, never candidates themselves
+NEVER_CANDIDATES = {
+    "Applications", "Desktop", "Documents", "Downloads", "Library", "Movies",
+    "Music", "Pictures", "Public",
+}
+
+
+def _discover_candidates(bundle_id, app_name, home):
+    """Opt-in shallow discovery outside ~/Library (#106).
+
+    Only direct children of the home root and Documents/Pictures/Movies,
+    and only distinctive exact matches: the full bundle id, or the app
+    name (spaces optional) as the whole entry name. A similar or partial
+    name is a weak match and stays hidden. Candidates may contain user
+    work, so they are flagged and start unchecked in the UI.
+    """
+    names = set()
+    if bundle_id:
+        names.add(bundle_id.lower())
+    if app_name and len(app_name) >= 4:
+        names.add(app_name.lower())
+        names.add(app_name.replace(" ", "").lower())
+    if not names:
+        return []
+    found = []
+    for folder in [home, *(home / name for name in DISCOVERY_FOLDERS)]:
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name in NEVER_CANDIDATES or entry.name.startswith("."):
+                continue
+            stem = entry.name.rsplit(".", 1)[0] if "." in entry.name else entry.name
+            if entry.name.lower() not in names and stem.lower() not in names:
+                continue
+            if entry.is_symlink():
+                continue
+            item = _file_entry(str(entry.resolve()), "Possible user data", [])
+            item["candidate"] = True
+            found.append(item)
+    return found

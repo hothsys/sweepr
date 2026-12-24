@@ -59,3 +59,7 @@ Every match is sized with `lib/sizes.py` (on-disk usage like `du`; symlinks aren
 ## Full Disk Access
 
 Some of these locations are protected by macOS privacy controls (TCC), for example `Cookies` and parts of `Containers`. Without Full Disk Access, listing them raises a permission error. Sweepr logs this at debug level and simply skips that location; the rest of the scan continues. This is expected and harmless. See [Troubleshooting](troubleshooting.md) for details and options.
+
+## Opt-in discovery outside the usual folders
+
+The Associated Files section has an opt-in toggle to also look for app data outside the usual folders. It checks only direct children of the home root and of Documents, Pictures, and Movies, and only distinctive exact matches: the full bundle id or the app name as the whole folder name. Partial or similar names are not shown, and there is no recursive home scan. Matches are labeled "possible user work", start unchecked, and are never moved unless explicitly selected.
