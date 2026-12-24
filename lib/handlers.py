@@ -29,6 +29,7 @@ from lib.brew_scanner import (
 )
 from lib.home_data import external_command, home_folders_for_app
 from lib.icons import get_icon_png
+from lib.launch_identity import checkout_revision
 from lib.launchagent_scanner import scan_launch_agents, unload_agent
 from lib.log import log
 from lib.npm_scanner import (
@@ -113,6 +114,10 @@ def _code_mtime():
 
 _STARTED_CODE_MTIME = _code_mtime()
 _STARTED_AT = time.time()
+try:
+    _STARTED_REVISION = checkout_revision(BASE_DIR)
+except OSError:
+    _STARTED_REVISION = None
 
 # Polled endpoints are logged at DEBUG so they don't flood the log at INFO
 _QUIET_PATHS = (
@@ -609,7 +614,13 @@ class RequestHandler(BaseHTTPRequestHandler):
             if restart_needed:
                 log.debug("GET /api/health: code changed since start, restart needed")
             self._send_json(
-                {"status": "ok", "started_at": _STARTED_AT, "restart_needed": restart_needed}
+                {
+                    "status": "ok",
+                    "started_at": _STARTED_AT,
+                    "restart_needed": restart_needed,
+                    "pid": os.getpid(),
+                    "revision": _STARTED_REVISION,
+                }
             )
         elif path == "/api/apps":
             apps = get_apps()
