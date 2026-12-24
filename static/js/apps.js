@@ -127,7 +127,9 @@ async function selectApp(id) {
   let files = [];
   try {
     const [filesData, runningData] = await Promise.all([
-      fetchJson(`/api/apps/${encodeURIComponent(id)}/files${discoverOutsideLibrary ? "?discover=1" : ""}`),
+      fetchJson(
+        `/api/apps/${encodeURIComponent(id)}/files${discoverOutsideLibrary ? "?discover=1" : ""}`,
+      ),
       fetchJson(`/api/apps/${encodeURIComponent(id)}/running`),
     ]);
     files = filesData.files || [];

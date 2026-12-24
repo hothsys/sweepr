@@ -253,8 +253,15 @@ def _mdfind_search(bundle_id, app_path_resolved):
 DISCOVERY_FOLDERS = ("Documents", "Pictures", "Movies")
 # Standard home folders are containers, never candidates themselves
 NEVER_CANDIDATES = {
-    "Applications", "Desktop", "Documents", "Downloads", "Library", "Movies",
-    "Music", "Pictures", "Public",
+    "Applications",
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Library",
+    "Movies",
+    "Music",
+    "Pictures",
+    "Public",
 }
 
 
