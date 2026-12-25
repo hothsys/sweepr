@@ -180,6 +180,10 @@ body {
     color 0.15s,
     border-color 0.15s;
 }
+.tab[hidden] {
+  display: none;
+}
+
 .tab:hover {
   color: var(--text-primary);
 }

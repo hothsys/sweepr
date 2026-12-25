@@ -123,8 +123,25 @@ function renderCurrentList() {
 
 function setLoading(task, active) {}
 
-function preloadOtherTabs() {
-  if (!_brewPromise && brewPackages.length === 0) {
+// Homebrew and npm tabs exist only when the tool does. If the check itself
+// fails, both stay, so a working tool is never hidden.
+let _toolsPromise = null;
+
+function fetchTools() {
+  _toolsPromise ??= fetchJson("/api/tools")
+    .catch(() => ({ brew: true, npm: true }))
+    .then((tools) => {
+      for (const name of ["brew", "npm"]) {
+        document.querySelector(`.tab[data-tab="${name}"]`).hidden = !tools[name];
+      }
+      return tools;
+    });
+  return _toolsPromise;
+}
+
+async function preloadOtherTabs() {
+  const tools = await fetchTools();
+  if (tools.brew && !_brewPromise && brewPackages.length === 0) {
     setLoading("brew", true);
     _brewPromise = fetch("/api/brew")
       .then((r) => r.json())
@@ -139,7 +156,7 @@ function preloadOtherTabs() {
         setLoading("brew", false);
       });
   }
-  if (!_npmPromise && npmPackages.length === 0) {
+  if (tools.npm && !_npmPromise && npmPackages.length === 0) {
     setLoading("npm", true);
     _npmPromise = fetch("/api/npm")
       .then((r) => r.json())
