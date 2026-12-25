@@ -10,6 +10,8 @@ Sweepr scans your Mac for installed apps and leftover files, warns before risky 
 
 ## Quick Start
 
+On a new Mac, `./server.sh start` offers to install Apple's Command Line Tools, which include a new enough Python.
+
 Requirements: macOS and Python 3.8+ ([Python on macOS](https://docs.python.org/3/using/mac.html) covers installing it). No pip install, no build step, no external Python packages.
 
 ```bash
