@@ -5,7 +5,7 @@
 - **Storage analyzer**: a separate full-screen mode (opened from the "Analyze Storage" button, since it is read-only) that drills into top-level folders (Home, Documents, Downloads, Library, Applications, and more) with live-computed sizes, largest first
 - **Orphan detection**: scans `~/Library` (and `/Library/PrivilegedHelperTools`) for files belonging to apps that are no longer installed
 - **Homebrew**: lists all installed formulae and casks; uninstall directly from the UI
-- **npm**: lists all globally installed npm packages; uninstall directly from the UI
+- **npm**: lists all globally installed npm packages; uninstall directly from the UI (The Homebrew and npm tabs appear only when the tool is installed.)
 - **LaunchAgents**: lists user and system LaunchAgents and LaunchDaemons, flags stale or failing ones, and removes them (unloading the job too)
 - **Startup Items**: a read-only inventory, separate from uninstall, of the startup sources Sweepr can read (user, shared, and system LaunchAgents and LaunchDaemons, plus macOS login and background items), with per-source could-not-read states and confirmed missing-target flags
 - **Custom uninstaller detection**: finds official uninstallers bundled with apps and surfaces them before you trash anything

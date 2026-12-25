@@ -2,6 +2,7 @@ import json
 import os
 import re as _re
 import shlex
+import shutil
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -11,6 +12,21 @@ from lib.log import log
 UNINSTALL_TIMEOUT = 900
 AUTOREMOVE_TIMEOUT = 300
 _BREW_ENV = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_INSTALL_CLEANUP="1")
+
+
+def find_brew():
+    """Path to brew, or None. A server not started from a login shell can miss
+    Homebrew's folder, so the standard ones are checked and added to PATH."""
+    found = shutil.which("brew")
+    if found:
+        return found
+    for folder in ("/opt/homebrew/bin", "/usr/local/bin"):
+        candidate = os.path.join(folder, "brew")
+        if os.access(candidate, os.X_OK):
+            os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + folder
+            _BREW_ENV["PATH"] = os.environ["PATH"]
+            return candidate
+    return None
 
 
 def scan_homebrew_quick():

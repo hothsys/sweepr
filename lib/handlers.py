@@ -17,6 +17,7 @@ from lib.associated_files import find_associated_files
 from lib.brew_scanner import (
     APP_DIRS,
     cask_app_index,
+    find_brew,
     is_third_party_tap,
     package_install_status,
     scan_homebrew,
@@ -31,10 +32,9 @@ from lib.home_data import external_command, home_folders_for_app
 from lib.icons import get_icon_png
 from lib.launchagent_scanner import scan_launch_agents, unload_agent
 from lib.log import log
+from lib.npm_scanner import PROTECTED_PACKAGES as NPM_PROTECTED
 from lib.npm_scanner import (
-    PROTECTED_PACKAGES as NPM_PROTECTED,
-)
-from lib.npm_scanner import (
+    find_npm,
     scan_npm_globals,
 )
 from lib.npm_scanner import (
@@ -634,6 +634,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         elif path.startswith("/api/apps/") and path.endswith("/running"):
             identifier = path[len("/api/apps/") : -len("/running")]
             self._handle_running(identifier)
+        elif path == "/api/tools":
+            # The UI only shows a tab for a tool that is on this Mac
+            self._send_json({"brew": find_brew() is not None, "npm": find_npm() is not None})
         elif path == "/api/brew":
             packages = get_brew()
             log.info("GET /api/brew → %d packages", len(packages))

@@ -26,6 +26,7 @@ document.getElementById("analyzeStorageBtn").addEventListener("click", openStora
 
 appListEl.innerHTML =
   '<div class="loading-files"><span class="spinner"></span> Loading applications...</div>';
+fetchTools();
 fetchApps(false);
 
 // A running server keeps the code it started with. If Sweepr's files were updated
