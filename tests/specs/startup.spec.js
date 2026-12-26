@@ -29,6 +29,21 @@ test("lists sources separately with a read-only note", async ({ page }) => {
   await expect(page.locator("#tabCount")).toContainText("missing target");
 });
 
+test("open and refresh show the missing background coverage without dropping agents", async ({
+  page,
+}) => {
+  await openStartupTab(page);
+  const note = page.getByText("Background items are not checked", { exact: false });
+  await expect(note).toBeVisible();
+  const refreshed = page.waitForResponse((response) =>
+    response.url().endsWith("/api/startup-items"),
+  );
+  await page.locator("#refreshBtn").click();
+  await refreshed;
+  await expect(note).toBeVisible();
+  await expect(page.locator("#appList .app-name", { hasText: AGENTS[0].label })).toBeVisible();
+});
+
 test("flags the confirmed missing target and stays read-only", async ({ page }) => {
   await openStartupTab(page);
   await page.locator("#appList .app-item", { hasText: "zebra-agent" }).click();
