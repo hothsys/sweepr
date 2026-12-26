@@ -39,8 +39,20 @@ running_pid() {
 }
 
 port_in_use() {
-  # Python is already a requirement, so use it instead of lsof (not always installed on Linux)
-  python3 -c 'import socket, sys; sys.exit(socket.socket().connect_ex(("127.0.0.1", int(sys.argv[1]))) != 0)' "$1"
+  python3 - "$1" <<'PYTHON'
+import socket
+import sys
+
+for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+    try:
+        with socket.socket(family) as sock:
+            sock.settimeout(0.3)
+            if sock.connect_ex((host, int(sys.argv[1]))) == 0:
+                sys.exit(0)
+    except OSError:
+        continue
+sys.exit(1)
+PYTHON
 }
 
 open_browser() {
@@ -95,22 +107,65 @@ ensure_command_line_tools() {
 
 start() {
   local port="${1:-$DEFAULT_PORT}"
-  local pid
-  if pid="$(running_pid)"; then
-    echo "$APP_TITLE is already running (PID $pid) at http://localhost:$(cat "$PORT_FILE")"
-    open_browser "http://localhost:$(cat "$PORT_FILE")"
-    return 0
-  fi
+  local saved_port revision identity rest live_revision answer
+  # Establish the physical checkout as cwd, even for absolute-path invocations.
+  cd -P "$APP_DIR"
+  # Before anything runs python3, which is only a placeholder on a new Mac.
   ensure_command_line_tools || return 1
-  if port_in_use "$port"; then
-    echo "Port $port is already in use by another program. Change it in server.py (PORT)." >&2
+  if [[ -f "$PORT_FILE" ]]; then
+    saved_port="$(cat "$PORT_FILE")"
+    if [[ "$saved_port" =~ ^[1-9][0-9]{0,4}$ ]] && (( saved_port <= 65535 )) && port_in_use "$saved_port"; then
+      port="$saved_port"
+    fi
+  fi
+  if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
+    echo "Invalid port: $port" >&2
     return 1
   fi
-
+  if ! revision="$(python3 -m lib.launch_identity revision)"; then
+    echo "Could not verify this Sweepr checkout. No process was stopped." >&2
+    return 1
+  fi
+  if port_in_use "$port"; then
+    if ! identity="$(python3 -m lib.launch_identity inspect "$port")"; then
+      echo "Port $port is in use, but its listener could not be verified as this Sweepr checkout. Left it running." >&2
+      return 1
+    fi
+    rest="${identity#* }"
+    live_revision="${rest%% *}"
+    if [[ "$live_revision" == "$revision" ]]; then
+      echo "$APP_TITLE is already up to date at http://localhost:$port"
+      open_browser "http://localhost:$port"
+      return 0
+    fi
+    answer=""
+    if [[ -t 0 ]]; then
+      read -r -p "Sweepr was updated. Restart this checkout's server now? [y/N] " answer || answer=""
+      answer="${answer%$'\r'}"
+    fi
+    if [[ "$answer" != y && "$answer" != Y ]]; then
+      echo "Restart declined; the running Sweepr server was left alone."
+      return 0
+    fi
+    if ! python3 -m lib.launch_identity stop-confirmed "$port" "$identity" "$revision"; then
+      echo "Sweepr or its listener changed after the prompt. No process was stopped." >&2
+      return 1
+    fi
+    for _ in $(seq 1 20); do
+      if ! port_in_use "$port" && ! kill -0 "${identity%% *}" 2>/dev/null; then
+        break
+      fi
+      sleep 0.25
+    done
+    if port_in_use "$port" || kill -0 "${identity%% *}" 2>/dev/null; then
+      echo "The old listener did not stop cleanly. Sweepr was not restarted." >&2
+      return 1
+    fi
+  fi
 
   echo "Starting $APP_TITLE on port $port (log: ${LOG_FILE#"$APP_DIR"/})..."
   export SWEEPR_PORT="$port"
-  nohup python3 -u "$APP_DIR/server.py" >"$LOG_FILE" 2>&1 &
+  nohup python3 -u server.py --no-browser >"$LOG_FILE" 2>&1 &
   local started_pid=$!
   local start_id
   start_id="$(python3 "$APP_DIR/lib/pid_identity.py" start "$started_pid" 2>/dev/null || true)"
@@ -126,8 +181,14 @@ start() {
   local started=$SECONDS
   for _ in $(seq 1 2400); do
     if port_in_use "$port"; then
-      echo "$APP_TITLE started in $((SECONDS - started)) s (PID $started_pid) at http://localhost:$port"
-      return 0
+      identity="$(python3 -m lib.launch_identity inspect "$port")" || identity=""
+      if [[ "$identity" == "$started_pid $revision "* ]]; then
+        echo "$APP_TITLE started in $((SECONDS - started)) s (PID $started_pid) at http://localhost:$port"
+        open_browser "http://localhost:$port"
+        return 0
+      fi
+      echo "Port $port is listening, but the new Sweepr process and revision could not both be verified. Browser not opened." >&2
+      return 1
     fi
     if ! running_pid >/dev/null; then
       tail -n 30 "$LOG_FILE" | sed 's/^/  /' >&2
