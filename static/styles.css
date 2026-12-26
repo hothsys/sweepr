@@ -371,6 +371,14 @@ body {
   border-bottom: 1px solid var(--border-subtle);
   font-size: 15px;
 }
+.trash-failures {
+  margin: 8px 0 12px;
+  padding: 0;
+}
+.trash-failures .file-item {
+  display: block;
+  overflow-wrap: anywhere;
+}
 .file-item:last-child {
   border-bottom: none;
 }
@@ -721,6 +729,10 @@ body {
 }
 .toast.error {
   background: var(--danger);
+}
+.toast.partial {
+  background: var(--warning);
+  color: #111;
 }
 .toast.hidden {
   opacity: 0;

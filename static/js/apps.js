@@ -1,4 +1,5 @@
 let discoverOutsideLibrary = false;
+const pendingAppTrash = new Map();
 
 async function toggleDiscovery(on) {
   discoverOutsideLibrary = on;
@@ -17,7 +18,15 @@ async function fetchApps(refresh) {
     showToast(`Could not load apps: ${e.message}`, "error");
     return;
   }
-  apps = data.apps || [];
+  if (gen !== fetchGeneration) return;
+  if (refresh && !isRemoving) {
+    for (const app of data.apps || []) {
+      if (pendingAppTrash.get(app.path)?._trashPending.bundleMoved)
+        pendingAppTrash.delete(app.path);
+    }
+  }
+  apps = (data.apps || []).filter((app) => !pendingAppTrash.has(app.path));
+  apps.push(...pendingAppTrash.values());
   indexApps();
   // Keep the selection pointing at the fresh object so size updates reach it
   const previous = selectedApp;
@@ -89,16 +98,20 @@ function renderAppList() {
     const sel = selectedApp && appIdentifier(selectedApp) === id ? " selected" : "";
     const sys = app.is_system ? " system" : "";
     const iconUrl = `/api/apps/${encodeURIComponent(id)}/icon`;
-    const meta =
-      app.version +
-      (app.last_used
-        ? ` · Used ${formatDate(app.last_used)}`
-        : app.last_updated
-          ? ` · Released ${formatDate(app.last_updated)}`
-          : "");
+    const pending = app._trashPending;
+    const meta = pending
+      ? pending.bundleMoved
+        ? "App moved · items left"
+        : "Trash incomplete"
+      : app.version +
+        (app.last_used
+          ? ` · Used ${formatDate(app.last_used)}`
+          : app.last_updated
+            ? ` · Released ${formatDate(app.last_updated)}`
+            : "");
     html += `<div class="app-item${sel}${sys}" data-id="${escHtml(id)}" onclick="selectApp(this.dataset.id)">
       <div class="app-icon">
-        ${app.webloc ? '<div class="fallback">&#127760;</div>' : app.leftover ? '<div class="fallback">&#128448;</div>' : app.icon_file === "" ? '<div class="fallback">&#9634;</div>' : `<img src="${iconUrl}" onerror="this.parentElement.innerHTML='<div class=fallback>&#9634;</div>'">`}
+        ${pending?.bundleMoved ? '<div class="fallback">&#9634;</div>' : app.webloc ? '<div class="fallback">&#127760;</div>' : app.leftover ? '<div class="fallback">&#128448;</div>' : app.icon_file === "" ? '<div class="fallback">&#9634;</div>' : `<img src="${iconUrl}" onerror="this.parentElement.innerHTML='<div class=fallback>&#9634;</div>'">`}
       </div>
       <div class="app-info">
         <div class="app-name">${escHtml(app.name)}${app.is_system ? '<span class="system-badge">System</span>' : ""}${app.webloc ? '<span class="brew-type-badge formula" style="background:var(--text-secondary)">webloc</span>' : ""}${app.leftover ? '<span class="system-badge" style="background:var(--danger)">leftover</span>' : ""}</div>
@@ -117,6 +130,11 @@ async function selectApp(id) {
   if (!app) return;
   selectedApp = app;
   renderAppList();
+  if (app._trashPending) {
+    associatedFiles = [];
+    renderDetail();
+    return;
+  }
   if (app.webloc || app.leftover) {
     associatedFiles = [];
     renderDetail();
@@ -157,12 +175,12 @@ function watchRunning(app) {
   clearTimeout(_runningTimer);
   const token = ++_runningWatchGen;
   const tick = async () => {
-    if (token !== _runningWatchGen || selectedApp !== app) return;
+    if (token !== _runningWatchGen || selectedApp !== app || app._trashPending) return;
     // Paused (but still scheduled) while the page is hidden or another tab is open
     if (!document.hidden && currentTab === "apps" && !isRemoving) {
       try {
         const data = await fetchJson(`/api/apps/${encodeURIComponent(appIdentifier(app))}/running`);
-        if (token !== _runningWatchGen || selectedApp !== app) return;
+        if (token !== _runningWatchGen || selectedApp !== app || app._trashPending) return;
         if (data.exists === false) {
           appRemovedElsewhere(app);
           return;
@@ -250,6 +268,10 @@ function renderDetail() {
   const app = selectedApp;
   if (!app) {
     detailPanel.innerHTML = '<div class="detail-empty">Select an app to view details</div>';
+    return;
+  }
+  if (app._trashPending) {
+    renderTrashPending(app);
     return;
   }
   const id = appIdentifier(app);
@@ -524,59 +546,122 @@ function getSelectedFiles() {
   return { paths, sizes };
 }
 
+function renderTrashPending(app) {
+  const pending = app._trashPending;
+  const retryable = pending.bundleMoved ? pending.retryPaths.length : pending.failed.length;
+  detailPanel.innerHTML = `
+    <div class="detail-header"><div class="detail-title">${escHtml(app.name)}</div></div>
+    <div class="section-title">${pending.moved ? "Partly moved to Trash" : "Nothing moved to Trash"}</div>
+    ${pending.bundleMoved ? "<p>The app itself moved to Trash. These items are still here.</p>" : ""}
+    <ul class="files-list trash-failures">${pending.failed
+      .map(({ path, error }) => `<li class="file-item">${escHtml(path)}: ${escHtml(error)}</li>`)
+      .join("")}</ul>
+    ${retryable ? `<button class="btn-trash" ${isRemoving ? "disabled" : ""} onclick="confirmTrashRetry()">Retry failed items</button>` : "<p>No safe retry is available for these items.</p>"}
+  `;
+}
+
+function confirmTrashRetry() {
+  const pending = selectedApp?._trashPending;
+  if (!pending || isRemoving) return;
+  const count = pending.bundleMoved ? pending.retryPaths.length : pending.failed.length;
+  if (!count) return;
+  openModal(`
+    <h3>Retry ${count} failed ${count === 1 ? "item" : "items"}?</h3>
+    <p>Only previously selected items that failed will be tried again.</p>
+    <div class="modal-actions">
+      <button class="btn-cancel" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
+      <button class="btn-confirm" onclick="doTrash()">Retry</button>
+    </div>
+  `);
+}
+
 async function doTrash() {
   document.querySelector(".modal-overlay")?.remove();
-  // Capture now: the selection can change while the request is in flight
   const app = selectedApp;
-  if (!app) return;
-
+  if (!app || isRemoving) return;
+  const pending = app._trashPending;
+  if (pending?.bundleMoved && !pending.retryToken) return;
+  const requested = pending
+    ? pending.failed.map((item) => item.path).filter((path) => path !== app.path)
+    : getSelectedFiles().paths;
+  const includeApp = !pending || pending.failed.some((item) => item.path === app.path);
+  const payload = pending?.bundleMoved
+    ? { retry_token: pending.retryToken }
+    : { include_app: includeApp, file_paths: requested };
   isRemoving = true;
   const btn = detailPanel.querySelector(".btn-trash");
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = `<span class="spinner"></span> ${app._running ? "Quitting and removing..." : "Removing..."}`;
+    btn.textContent = "Moving to Trash…";
   }
 
-  const id = appIdentifier(app);
-  const selected = getSelectedFiles();
-
   try {
-    const result = await postJson(`/api/apps/${encodeURIComponent(id)}/trash`, {
-      include_app: true,
-      file_paths: selected.paths,
-    });
-
-    if (result.success && result.success.length > 0) {
-      const appTrashed = result.success.includes(app.path);
+    const id = pending ? (pending.bundleMoved ? pending.id : app.path) : appIdentifier(app);
+    const result = await postJson(`/api/apps/${encodeURIComponent(id)}/trash`, payload);
+    const success = result.success || [];
+    const carried = pending?.bundleMoved
+      ? pending.failed.filter((item) => !pending.retryPaths.includes(item.path))
+      : [];
+    const failed = [...carried, ...(result.failed || [])];
+    const appTrashed = pending?.bundleMoved || success.includes(app.path);
+    if (failed.length) {
+      app._running = false;
+      app._trashPending = {
+        id,
+        failed,
+        bundleMoved: appTrashed,
+        moved: Boolean(pending?.moved || success.length),
+        retryToken: result.retry_token,
+        retryPaths: result.retry_paths || [],
+      };
+      pendingAppTrash.set(app.path, app);
+      apps = [...apps.filter((item) => item.path !== app.path), app];
+      indexApps();
+      if (selectedApp?.path === app.path) {
+        selectedApp = app;
+        associatedFiles = [];
+      }
+      showToast(
+        app._trashPending.moved
+          ? "Partly moved to Trash. See failed items."
+          : "Nothing moved to Trash. See failed items.",
+        app._trashPending.moved ? "partial" : "error",
+      );
+    } else if (success.length) {
       const notes = [];
       if (result.quit?.was_running) notes.push(result.quit.forced ? "force-quit it" : "quit it");
       if (result.login_items_removed?.length) notes.push("removed its login item");
       showToast(
-        `Moved ${result.success.length} item(s) to Trash${notes.length ? ` (${notes.join(", ")})` : ""}`,
+        `Moved ${success.length} item(s) to Trash${notes.length ? ` (${notes.join(", ")})` : ""}`,
         "success",
       );
+      pendingAppTrash.delete(app.path);
+      delete app._trashPending;
       if (appTrashed) {
-        apps = apps.filter((a) => a !== app);
+        apps = apps.filter((item) => item.path !== app.path);
         indexApps();
-        if (selectedApp === app) {
+        if (selectedApp?.path === app.path) {
           selectedApp = null;
           associatedFiles = [];
           if (currentTab === "apps")
             detailPanel.innerHTML = '<div class="detail-empty">Select an app to view details</div>';
         }
-        if (currentTab === "apps") renderAppList();
-      } else if (selectedApp === app) {
-        associatedFiles = associatedFiles.filter((f) => !result.success.includes(f.path));
-        if (currentTab === "apps") renderDetail();
       }
-    } else if (result.failed && result.failed.length > 0) {
-      showToast(`Failed: ${result.failed[0].error}`, "error");
     }
+    if (currentTab === "apps") renderAppList();
   } catch (e) {
-    showToast(`Failed to remove app: ${e.message}`, "error");
+    if (pending?.bundleMoved) {
+      // The server may have consumed the one-use retry before the response was lost.
+      pending.retryToken = null;
+      pending.retryPaths = [];
+      showToast(`Could not confirm the retry: ${e.message}`, "error");
+    } else {
+      showToast(`Failed to remove app: ${e.message}`, "error");
+    }
+  } finally {
+    isRemoving = false;
+    if (selectedApp === app && currentTab === "apps") renderDetail();
   }
-  isRemoving = false;
-  if (selectedApp === app && currentTab === "apps") renderDetail();
 }
 
 async function revealInFinder() {

@@ -74,6 +74,8 @@ class TrashGuardTest(unittest.TestCase):
             self.addCleanup(p.stop)
         server._offered_files.clear()
         self.addCleanup(server._offered_files.clear)
+        server._trash_retries.clear()
+        self.addCleanup(server._trash_retries.clear)
 
     @contextlib.contextmanager
     def scanner_says(self, app, found):
@@ -168,6 +170,73 @@ class TrashGuardTest(unittest.TestCase):
         app = make_app(self.root, "Notes")
         status, _ = self.run_trash(app, {"include_app": True, "file_paths": "not-a-list"})
         self.assertEqual(status, 400)
+        self.assertEqual(self.trashed, [])
+
+    def create_partial_trash(self):
+        app = make_app(self.root, "Notes")
+        failed = self.root / "notes-support"
+        failed.mkdir()
+        moved = self.root / "notes-cache"
+        moved.mkdir()
+        with mock.patch.object(
+            server,
+            "_trash",
+            return_value={
+                "success": [str(moved), app["path"]],
+                "failed": [{"path": str(failed), "error": "busy"}],
+            },
+        ):
+            status, data = self.run_trash(
+                app, {"file_paths": [str(failed), str(moved)]}, [str(failed), str(moved)]
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["retry_paths"], [str(failed)])
+        Path(app["path"]).rename(self.root / "trashed.app")
+        return app, failed, data["retry_token"]
+
+    def test_partial_trash_retry_only_uses_original_failure_after_bundle_moves(self):
+        app, failed, token = self.create_partial_trash()
+        with mock.patch.object(server, "find_app", return_value=None):
+            bad = FakeHandler({"retry_token": token, "file_paths": [str(self.root)]})
+            bad._handle_trash(app["path"])
+            self.assertEqual(bad.sent[0][0], 400)
+            wrong = FakeHandler({"retry_token": token})
+            wrong._handle_trash(app["path"] + "-other")
+            self.assertEqual(wrong.sent[0][0], 409)
+            retry = FakeHandler({"retry_token": token})
+            retry._handle_trash(app["path"])
+            self.assertEqual(retry.sent, [(200, {"success": [str(failed)], "failed": []})])
+            repeated = FakeHandler({"retry_token": token})
+            repeated._handle_trash(app["path"])
+            self.assertEqual(repeated.sent[0][0], 409)
+        self.assertEqual(self.trashed, [str(failed)])
+
+    def test_partial_trash_retry_stops_if_app_returns(self):
+        app, _, token = self.create_partial_trash()
+        make_app(self.root, "Notes")
+        retry = FakeHandler({"retry_token": token})
+        retry._handle_trash(app["path"])
+        self.assertEqual(retry.sent[0][0], 409)
+        self.assertEqual(self.trashed, [])
+
+    def test_partial_trash_retry_does_not_move_a_replaced_item(self):
+        app, failed, token = self.create_partial_trash()
+        failed.rename(failed.with_name("original"))
+        failed.mkdir()
+        retry = FakeHandler({"retry_token": token})
+        retry._handle_trash(app["path"])
+        self.assertEqual(retry.sent[0][1]["success"], [])
+        self.assertIn("changed", retry.sent[0][1]["failed"][0]["error"])
+        self.assertNotIn("retry_token", retry.sent[0][1])
+        self.assertEqual(self.trashed, [])
+
+    def test_partial_trash_retry_expires_without_moving_anything(self):
+        with mock.patch.object(server.time, "monotonic", return_value=10):
+            app, _, token = self.create_partial_trash()
+        with mock.patch.object(server.time, "monotonic", return_value=311):
+            retry = FakeHandler({"retry_token": token})
+            retry._handle_trash(app["path"])
+        self.assertEqual(retry.sent[0][0], 409)
         self.assertEqual(self.trashed, [])
 
     def test_unknown_app_is_404(self):
