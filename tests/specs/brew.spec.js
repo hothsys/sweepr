@@ -174,3 +174,22 @@ test("a package gone from a fresh scan is cleared, not retried", async ({ page }
   expect(requests).toHaveLength(1);
   expect(fs.readFileSync(STUB_CALL_LOG, "utf8")).toBe("");
 });
+
+for (const keep of [true, false]) {
+  test(`autoremove checkbox ${keep ? "on by default" : "unchecked"} is sent`, async ({ page }) => {
+    let body;
+    // Intercept the request before it can reach the server or run any uninstall.
+    await page.route("**/api/brew/seal-wax/uninstall", async (route) => {
+      body = route.request().postDataJSON();
+      await route.fulfill({ json: { success: true, autoremoved: [] } });
+    });
+    await openBrewTab(page);
+    await page.locator("#appList .app-item", { hasText: "seal-wax" }).click();
+    await page.locator(".btn-uninstall").click();
+    const box = page.locator("#brewAutoremove");
+    await expect(box).toBeChecked();
+    if (!keep) await box.uncheck();
+    await page.locator(".modal .btn-confirm").click();
+    await expect.poll(() => body?.autoremove).toBe(keep);
+  });
+}

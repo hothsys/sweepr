@@ -492,7 +492,7 @@ function confirmBrewAppUninstall() {
     : "";
   openModal(`
       <h3>Uninstall ${escHtml(app.name)} with Homebrew?</h3>
-      <p>${running}This runs <strong>brew uninstall --cask ${escHtml(app.brew_cask)}</strong>, which removes the app and makes Homebrew forget it. Then <strong>brew autoremove</strong> removes dependencies nothing needs any more.</p>
+      <p>${running}This runs <strong>brew uninstall --cask ${escHtml(app.brew_cask)}</strong>, which removes the app and makes Homebrew forget it.</p>
       ${brewUninstallOptions(pkg)}
       <div class="modal-actions">
         <button class="btn-cancel" onclick="this.closest('.modal-overlay').remove()">Cancel</button>

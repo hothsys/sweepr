@@ -544,7 +544,7 @@ def package_install_status(name, pkg_type):
     return "not_listed"
 
 
-def uninstall_package(name, pkg_type, zap=False):
+def uninstall_package(name, pkg_type, zap=False, autoremove=True):
     if not name or not _is_safe_name(name):
         log.warning("uninstall_package: rejected invalid name %r", name)
         return {"success": False, "error": "Invalid package name"}
@@ -565,6 +565,9 @@ def uninstall_package(name, pkg_type, zap=False):
         # leaked Password: prompts onto the terminal that started the server.
         # Detached, sudo fails fast and the brew_admin_required handling below
         # reports it. Every brew call in this module detaches the same way.
+        # `brew uninstall` autoremoves on its own, so keeping dependencies takes
+        # the variable as well as skipping the explicit `brew autoremove` below
+        env = _BREW_ENV if autoremove else dict(_BREW_ENV, HOMEBREW_NO_AUTOREMOVE="1")
         t0 = time.time()
         result = subprocess.run(
             cmd,
@@ -572,14 +575,14 @@ def uninstall_package(name, pkg_type, zap=False):
             text=True,
             timeout=UNINSTALL_TIMEOUT,
             stdin=subprocess.DEVNULL,
-            env=_BREW_ENV,
+            env=env,
             start_new_session=True,
         )
         if result.returncode == 0:
             log.info(
                 "uninstall_package: successfully uninstalled %s in %.1fs", name, time.time() - t0
             )
-            removed = _autoremove()
+            removed = _autoremove() if autoremove else []
             return {"success": True, "output": result.stdout.strip(), "autoremoved": removed}
         err = result.stderr.strip() or "Unknown error"
         log.error("uninstall_package: failed for %s: %s", name, err)

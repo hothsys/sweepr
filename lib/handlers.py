@@ -1055,6 +1055,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
         zap = self._body.get("zap", False) is True and pkg_type == "cask"
         untap = self._body.get("untap") is True
+        # Only an explicit false skips it, so older pages keep the default
+        autoremove = self._body.get("autoremove") is not False
         # Only packages the scan listed; this also keeps option-like names
         # ("--force") from ever reaching brew's argument list
         with _brew_lock:
@@ -1116,7 +1118,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             untap,
         )
         # The scanned list's own name, not the request's (they are equal here)
-        result = brew_uninstall(pkg["name"], pkg_type, zap=zap)
+        result = brew_uninstall(pkg["name"], pkg_type, zap=zap, autoremove=autoremove)
         _invalidate_brew()
         if not result["success"]:
             log.error("_handle_brew_uninstall: failed for %s: %s", pkg_name, result["error"])
