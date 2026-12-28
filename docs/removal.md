@@ -85,3 +85,7 @@ Before any of the above, the server checks the request itself:
 ## Removing Sweepr itself
 
 Sweepr lists its own launcher (`/Applications/Sweepr.app`) and LaunchAgent (`com.sweepr.server`) but won't remove either; both show "Use uninstall.sh". Trashing only the launcher would leave the server running and restarting at every login. Run `bash launchagent/uninstall.sh` instead: it unloads the agent, stops the server and removes the app. The project folder is left for you to delete.
+
+## Putting things back
+
+The History tab lists what Sweepr moved to the Trash and offers Restore. It refuses when something is already at the original location, when the folder it was in is gone, or when the item is no longer in the Trash. Items that Finder or an administrator prompt moved are listed as not restorable. The history is kept in `~/Library/Application Support/Sweepr`, up to 500 removals.

@@ -6,6 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from lib import history
 from lib.log import log
 from lib.sizes import CONTAINER_MARKER
 
@@ -49,6 +50,8 @@ PROTECTED_EXACT = {
         Path.home(),
         Path.home() / "Applications",
         Path.home() / "Library",
+        # The removal history, which restore depends on
+        history.history_dir(),
         # Sweepr's own launcher and LaunchAgent; remove these with launchagent/uninstall.sh
         "/Applications/Sweepr.app",
         Path.home() / "Library" / "LaunchAgents" / "com.sweepr.server.plist",
@@ -65,8 +68,10 @@ def move_to_trash(paths):
     success = []
     failed = []
     for p in paths:
-        ok, err = _trash_single(p)
+        item = history.identity(p)
+        ok, err, dest = _trash_single(p)
         if ok:
+            history.record(p, dest, item)
             log.info("move_to_trash: trashed %s", p)
             success.append(p)
         else:
@@ -268,13 +273,13 @@ def delete_login_items(names):
 def _trash_single(path):
     if not _verify_safe(path):
         log.warning("_trash_single: blocked — protected path: %s", path)
-        return False, "Protected path"
+        return False, "Protected path", None
 
     p = Path(path)
     # lexists, not exists: a dangling symlink (a common leftover) is still removable
     if not os.path.lexists(path):
         log.warning("_trash_single: path does not exist: %s", path)
-        return False, "Path does not exist"
+        return False, "Path does not exist", None
 
     trash_dir = Path.home() / ".Trash"
     # Finder hides dot-named items, inside the Trash too, so ~/.ollama would sit
@@ -304,13 +309,13 @@ def _trash_single(path):
         # on newer macOS) copied part of it into the Trash, failed on a protected
         # file and left both the partial copy and the original behind.
         os.rename(str(p), str(dest))
-        return True, ""
+        return True, "", str(dest)
     except OSError as e:
         if isinstance(e, PermissionError) and os.path.lexists(os.path.join(path, CONTAINER_MARKER)):
             # Another app's container: macOS blocks Finder too (it fails with "you
             # don't have permission"), so don't pop that dialog on top of ours
             log.warning("_trash_single: %s is a protected app container: %s", path, e)
-            return False, PROTECTED_CONTAINER_HELP
+            return False, PROTECTED_CONTAINER_HELP, None
         if os.path.islink(path):
             # Never hand a symlink to Finder: its alias coercion follows the link,
             # failing (-1700) when the target is gone and acting on the target
@@ -321,11 +326,11 @@ def _trash_single(path):
                 path,
                 e,
             )
-            return _trash_link_with_admin(path, str(dest))
+            return (*_trash_link_with_admin(path, str(dest)), None)
         # EPERM/EACCES: protected or root-owned. EXDEV: on another volume, whose
         # Trash is elsewhere. Finder handles these, asking for permission as needed.
         log.warning("_trash_single: rename refused for %s (%s), falling back to Finder", path, e)
-        return _trash_via_osascript(path)
+        return (*_trash_via_osascript(path), None)
 
 
 def _applescript_str(s):

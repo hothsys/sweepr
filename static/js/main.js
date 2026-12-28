@@ -10,6 +10,7 @@ refreshBtn.addEventListener("click", () => {
   else if (currentTab === "orphans") fetchOrphans();
   else if (currentTab === "agents") fetchAgents();
   else if (currentTab === "startup") fetchStartupItems();
+  else if (currentTab === "history") fetchHistory();
 });
 document.getElementById("themeToggle").addEventListener("click", () => {
   const current = document.documentElement.getAttribute("data-theme");

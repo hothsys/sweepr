@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from lib import history
 from lib.associated_files import find_associated_files
 from lib.brew_scanner import (
     APP_DIRS,
@@ -731,6 +732,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send_json(inventory)
         elif path == "/api/orphans":
             self._handle_orphans()
+        elif path == "/api/history":
+            self._send_json({"items": history.entries()})
         elif path == "/api/storage/roots":
             self._handle_storage_roots()
         else:
@@ -757,6 +760,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._handle_npm_uninstall(pkg_name)
         elif path == "/api/agents/trash":
             self._handle_agent_trash()
+        elif path == "/api/history/restore":
+            self._handle_restore()
         elif path == "/api/orphans/trash":
             self._handle_orphan_trash()
         elif path == "/api/storage/roots":
@@ -770,6 +775,16 @@ class RequestHandler(BaseHTTPRequestHandler):
         else:
             log.warning("POST %s → 404", path)
             self._send_error(404, "Not found")
+
+    def _handle_restore(self):
+        entry_id = self._body.get("id")
+        if not isinstance(entry_id, str):
+            self._send_error(400, "id is required")
+            return
+        ok, message, path = history.restore(entry_id)
+        if ok:
+            _invalidate_storage_above([path])
+        self._send_json({"ok": ok, "message": message})
 
     def _handle_icon(self, identifier):
         app = find_app(identifier)

@@ -57,6 +57,7 @@ function switchTab(tab) {
     orphans: "Select a category to view files",
     agents: "Select an agent to view details",
     startup: "Select a startup item to view details",
+    history: "Restore puts an item back where it was",
   };
   detailPanel.innerHTML = `<div class="detail-empty">${emptyMsgs[tab] || ""}</div>`;
   selectedApp = null;
@@ -75,6 +76,7 @@ function switchTab(tab) {
     orphans: "orphaned files",
     agents: "launch agents",
     startup: "startup items",
+    history: "removal history",
   };
   function showLoading() {
     appListEl.innerHTML = `<div class="loading-files"><span class="spinner"></span> Loading ${labels[tab]}...</div>`;
@@ -107,6 +109,9 @@ function switchTab(tab) {
   } else if (tab === "startup") {
     showLoading();
     fetchStartupItems();
+  } else if (tab === "history") {
+    showLoading();
+    fetchHistory();
   }
 }
 
@@ -117,6 +122,7 @@ function renderCurrentList() {
   else if (currentTab === "orphans") renderOrphanList();
   else if (currentTab === "agents") renderAgentList();
   else if (currentTab === "startup") renderStartupList();
+  else if (currentTab === "history") renderHistoryList();
 }
 
 // ── Cross-tab background loading ──
