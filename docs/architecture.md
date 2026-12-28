@@ -25,6 +25,7 @@ Each module is single-purpose and has no framework dependencies.
 | `startup_items.py` | Read-only inventory of startup sources (launchd plists and readable login items) with per-source degradation; never writes or elevates |
 | `storage_scanner.py` | Lazily size directories with streaming `du`, list children, guard scope |
 | `icons.py` | Extract a PNG icon from each app's `.icns` (falling back to `sips`), with a bounded in-memory cache keyed by app path |
+| `history.py` | Record what was moved to the Trash and put it back |
 | `trash.py` | Move paths to `~/.Trash`, detect and quit running apps, find and remove their Login Items, guard protected paths |
 | `handlers.py` | HTTP request routing and endpoint handlers, with the caches and offered-paths state they share |
 | `log.py` | Rotating file logger shared by every module |
@@ -84,6 +85,8 @@ All responses are JSON unless noted.
 | POST | `/api/brew/leftovers/trash` | Move leftovers offered by the last uninstall to the Trash |
 | POST | `/api/npm/{name}/uninstall` | `npm uninstall -g` (package must be in the scanned list; `npm` and `corepack` are refused) |
 | POST | `/api/agents/trash` | Move a launch agent's plist to Trash, then unload the job with `launchctl bootout` (paths must come from `/api/agents`) |
+| GET | `/api/history` | Past removals and whether each can be restored |
+| POST | `/api/history/restore` | Move one removal back to where it was |
 | POST | `/api/orphans/trash` | Move selected orphan paths to Trash (paths must come from `/api/orphans`) |
 
 The `{id}` for an app is normally its bundle identifier. When two apps share a bundle id (for example two Python launchers), Sweepr falls back to the full path so each stays distinct.
