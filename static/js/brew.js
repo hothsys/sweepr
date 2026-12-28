@@ -240,7 +240,8 @@ function tapToRemove(pkg) {
 // Options shared by the Homebrew tab and the Apps tab's "Uninstall with Homebrew"
 function brewUninstallOptions(pkg) {
   const tap = tapToRemove(pkg);
-  let html = "";
+  let html = `<label class="modal-option"><input type="checkbox" id="brewAutoremove" checked>
+      Also remove unused dependencies (every one on this Mac that nothing needs any more, not only this package's)</label>`;
   if (pkg.type === "cask" && pkg.has_zap !== false) {
     html += `<label class="modal-option"><input type="checkbox" id="brewZap" checked>
       Also remove its settings and data (Homebrew's cleanup list for this app; most items go to the Trash)</label>`;
@@ -254,6 +255,7 @@ function brewUninstallOptions(pkg) {
 
 function readBrewUninstallOptions() {
   return {
+    autoremove: !!document.getElementById("brewAutoremove")?.checked,
     zap: !!document.getElementById("brewZap")?.checked,
     untap: !!document.getElementById("brewUntap")?.checked,
   };
@@ -263,7 +265,7 @@ function confirmBrewUninstall() {
   if (!selectedBrew) return;
   openModal(`
       <h3>Uninstall ${escHtml(selectedBrew.name)}?</h3>
-      <p>This will run <strong>brew uninstall ${escHtml(selectedBrew.name)}</strong> and then <strong>brew autoremove</strong>, which removes every dependency on this Mac that nothing needs any more (not only this package's). This cannot be undone.</p>
+      <p>This will run <strong>brew uninstall ${escHtml(selectedBrew.name)}</strong>. This cannot be undone.</p>
       ${brewUninstallOptions(selectedBrew)}
       <div class="modal-actions">
         <button class="btn-cancel" onclick="this.closest('.modal-overlay').remove()">Cancel</button>

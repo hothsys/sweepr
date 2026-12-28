@@ -76,6 +76,19 @@ class BrewAdminRequiredTest(unittest.TestCase):
                 {"success": True, "output": "Removed", "autoremoved": ["dependency"]},
             )
 
+    def test_skipping_autoremove_keeps_unused_dependencies(self):
+        result = subprocess.CompletedProcess([], 0, "Removed\n", "")
+        with mock.patch.object(brew_scanner.subprocess, "run", return_value=result) as run:
+            self.assertEqual(
+                brew_scanner.uninstall_package("example", "formula", autoremove=False),
+                {"success": True, "output": "Removed", "autoremoved": []},
+            )
+        # One brew call only, and `brew uninstall` itself is told not to autoremove
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args[0][0], ["brew", "uninstall", "example"])
+        self.assertEqual(run.call_args[1]["env"]["HOMEBREW_NO_AUTOREMOVE"], "1")
+        self.assertNotIn("HOMEBREW_NO_AUTOREMOVE", brew_scanner._BREW_ENV)
+
 
 class BrewInstallStatusTest(unittest.TestCase):
     def test_fresh_inventory_distinguishes_all_three_states(self):
