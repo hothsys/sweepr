@@ -56,9 +56,9 @@ class TrashGuardTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.trashed = []
 
-        def fake_trash(paths):
+        def fake_trash(paths, expected=None):
             self.trashed.extend(paths)
-            return {"success": list(paths), "failed": []}
+            return {"success": list(paths), "failed": [], "skipped": []}
 
         patches = {
             "_trash": fake_trash,
@@ -76,6 +76,8 @@ class TrashGuardTest(unittest.TestCase):
         self.addCleanup(server._offered_files.clear)
         server._trash_retries.clear()
         self.addCleanup(server._trash_retries.clear)
+        server._app_identities.clear()
+        self.addCleanup(server._app_identities.clear)
 
     @contextlib.contextmanager
     def scanner_says(self, app, found):
@@ -148,10 +150,11 @@ class TrashGuardTest(unittest.TestCase):
         app = make_app(self.root, "Notes")
         offered = str(self.root / "notes-support")
         with server._offered_lock:
-            server._offered_files[app["path"]] = {offered}
+            server._offered_files[app["path"]] = {offered: trash.item_identity(offered)}
         status, _ = self.run_trash(app, {"include_app": True, "file_paths": [offered]})
         self.assertEqual(status, 200)
-        self.assertEqual(self.trashed, [offered, app["path"]])
+        # Bundle first: if it changed since the scan, its files stay with it
+        self.assertEqual(self.trashed, [app["path"], offered])
         status, _ = self.run_trash(
             app, {"include_app": True, "file_paths": [str(self.root / "elsewhere")]}
         )
@@ -178,13 +181,18 @@ class TrashGuardTest(unittest.TestCase):
         failed.mkdir()
         moved = self.root / "notes-cache"
         moved.mkdir()
+        # Bundle first (#127), then its files: two _trash calls
         with mock.patch.object(
             server,
             "_trash",
-            return_value={
-                "success": [str(moved), app["path"]],
-                "failed": [{"path": str(failed), "error": "busy"}],
-            },
+            side_effect=[
+                {"success": [app["path"]], "failed": [], "skipped": []},
+                {
+                    "success": [str(moved)],
+                    "failed": [{"path": str(failed), "error": "busy"}],
+                    "skipped": [],
+                },
+            ],
         ):
             status, data = self.run_trash(
                 app, {"file_paths": [str(failed), str(moved)]}, [str(failed), str(moved)]

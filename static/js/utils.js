@@ -97,6 +97,15 @@ function shortenPath(p) {
   return p;
 }
 
+// Items the server re-checked right before the move and skipped because they
+// changed since the scan (#127): name each one and why, so the user can
+// rescan and confirm again against what is there now.
+function skippedTrashNote(result) {
+  if (!result.skipped?.length) return "";
+  const items = result.skipped.map((s) => `${shortenPath(s.path)} (${s.reason})`).join("; ");
+  return `Skipped ${result.skipped.length} item(s): ${items}. Rescan and confirm again to remove what is there now.`;
+}
+
 // Name a path will have in the Trash: hidden items get a visible name (Finder
 // hides dot-named items inside the Trash too). Mirrors _trash_single in lib/trash.py.
 function trashName(path) {

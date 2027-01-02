@@ -2,6 +2,7 @@ import contextlib
 import os
 import plistlib
 import signal
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -63,11 +64,75 @@ SYSTEM_APPS_DIR = Path("/System/Applications")
 QUIT_GRACE_SECONDS = 8  # time a normally-quitting app gets before it's forced
 
 
-def move_to_trash(paths):
+def item_identity(path):
+    """Identity of the item at `path` as a scan saw it, or None if it can't be
+    stat'ed. Recorded when a scan offers an item for removal and compared again
+    right before the move (see recheck_item), so a confirmation given against
+    the scan can't remove something that has since become a different item.
+
+    The top-level entry only: device and inode (which item it is), its type,
+    size and modification time (whether it changed in place), and a symlink's
+    target. A folder's contents are not walked: that would cost a full walk
+    per item and skip on any log or cache write inside it. A folder's own
+    size/mtime still catch children being added, removed or renamed at its
+    top level."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    target = None
+    if stat.S_ISLNK(st.st_mode):
+        try:
+            target = os.readlink(path)
+        except OSError:
+            return None
+    return (st.st_dev, st.st_ino, stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns, target)
+
+
+def recheck_item(path, expected):
+    """Why the item at `path` must not be trashed against a scan that recorded
+    `expected` (from item_identity), or None if it is still that item,
+    unchanged. A missing/unreadable recording fails closed: without a scan
+    identity there is nothing to confirm against."""
+    if expected is None:
+        return "could not be verified against the scan"
+    current = item_identity(path)
+    if current is None:
+        if not os.path.lexists(path):
+            return "no longer exists"
+        return "could not be checked against the scan"
+    if current[:3] != expected[:3]:
+        # Different device, inode or type: whatever sits at this path now is
+        # not the item the scan offered, even if name, size and dates match
+        # (an update or reinstall lands exactly like this).
+        return "was replaced since the scan"
+    if current[5] != expected[5]:
+        return "link target changed since the scan"
+    if current[3:5] != expected[3:5]:
+        return "changed since the scan"
+    return None
+
+
+def move_to_trash(paths, expected=None):
+    """Move each path to the Trash. When `expected` maps paths to the identity
+    a scan recorded for them (item_identity), each item is re-checked right
+    before its own move and skipped, with the reason, if it changed, was
+    replaced or vanished since the scan; the rest still move. Without
+    `expected` there is no scan to check against and items move as before."""
     log.info("move_to_trash: trashing %d path(s)", len(paths))
     success = []
     failed = []
+    skipped = []
     for p in paths:
+        if expected is not None:
+            reason = recheck_item(p, expected.get(p))
+            if reason is not None:
+                log.warning("move_to_trash: skipping %s: %s", p, reason)
+                skipped.append({"path": p, "reason": reason})
+                continue
+        # History identity is captured after the re-check, right before the
+        # move, and recorded below only when the move succeeds: skipped and
+        # failed items never enter the removal history (#125).
         item = history.identity(p)
         ok, err, dest = _trash_single(p)
         if ok:
@@ -77,8 +142,13 @@ def move_to_trash(paths):
         else:
             log.error("move_to_trash: failed to trash %s: %s", p, err)
             failed.append({"path": p, "error": err})
-    log.info("move_to_trash: done — %d succeeded, %d failed", len(success), len(failed))
-    return {"success": success, "failed": failed}
+    log.info(
+        "move_to_trash: done — %d succeeded, %d failed, %d skipped",
+        len(success),
+        len(failed),
+        len(skipped),
+    )
+    return {"success": success, "failed": failed, "skipped": skipped}
 
 
 def running_pids(app_path):

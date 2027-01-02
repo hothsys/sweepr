@@ -173,6 +173,12 @@ async function doAgentRemove() {
           detailPanel.innerHTML = '<div class="detail-empty">Select an agent to view details</div>';
       }
       await fetchAgents();
+    } else if (result.skipped && result.skipped.length > 0) {
+      showToast(skippedTrashNote(result), "error");
+      if (btn?.isConnected) {
+        btn.disabled = false;
+        btn.textContent = "Remove";
+      }
     } else if (result.failed && result.failed.length > 0) {
       showToast(`Failed: ${result.failed[0].error}`, "error");
       if (btn?.isConnected) {
