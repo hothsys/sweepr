@@ -28,6 +28,9 @@ test("opening a category shows its files", async ({ page }) => {
   await openOrphansTab(page);
   await page.locator(".orphan-group", { hasText: "Caches" }).click();
   await expect(page.locator(".detail-title")).toHaveText("Caches");
+  await expect(page.locator(".category-info")).toContainText(
+    "downloads or rebuilds them",
+  );
   await expect(page.locator(".detail-version")).toContainText("1 orphaned file");
   await expect(page.locator(".file-path", { hasText: ORPHAN_APP.id }).first()).toBeVisible();
 });

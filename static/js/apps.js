@@ -297,7 +297,7 @@ function renderDetail() {
       <div class="section-title">File</div>
       <div class="files-list">
         <div class="file-item">
-          <span class="file-category">Web Shortcut</span>
+          ${categoryLabel("Web Shortcut")}
           <span class="file-path">${escHtml(shortenPath(app.path))}</span>
           <span class="file-size">${formatBytes(app.size)}</span>
           <button class="btn-refresh" style="margin-left:10px;padding:4px 10px;font-size: 14px" onclick="revealInFinder()">Show in Finder</button>
@@ -325,7 +325,7 @@ function renderDetail() {
       <div class="section-title">Location</div>
       <div class="files-list">
         <div class="file-item">
-          <span class="file-category">Leftover</span>
+          ${categoryLabel("Leftover")}
           <span class="file-path">${escHtml(app.path)}</span>
           <span class="file-size">${app.size ? formatBytes(app.size) : "—"}</span>
           <button class="btn-refresh" style="margin-left:10px;padding:4px 10px;font-size:14px" onclick="revealInFinder()">Show in Finder</button>
@@ -353,7 +353,7 @@ function renderDetail() {
       const candidate = f.candidate;
       filesHtml += `<div class="file-item">
         <input type="checkbox" ${f.protected ? "disabled" : shared || candidate ? "" : "checked"} data-idx="${i}">
-        <span class="file-category">${escHtml(f.category)}</span>
+        ${categoryLabel(f.category)}
         <span class="file-path">${escHtml(shortenPath(f.path))}${trashHint(f.path)}${shared ? ` <span class="dep-badge" title="Also used by ${escHtml(f.shared_with.join(", "))}">shared</span>` : ""}${candidate ? ` <span class="dep-badge" title="Found outside the usual app folders. This may contain your own work, so it starts unchecked.">possible user work</span>` : ""}${f.protected ? ` <span class="dep-badge" title="macOS doesn&#39;t let other programs, Finder included, remove another app&#39;s container. It&#39;s harmless to leave; to remove it, give your terminal app Full Disk Access, delete it from there, then turn that access off.">protected by macOS</span>` : ""}</span>
         <span class="file-size">${formatBytes(f.size)}</span>
       </div>`;
