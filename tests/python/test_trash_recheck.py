@@ -44,6 +44,7 @@ class RecheckSetup:
         path.write_text(text)
         return path
 
+
 class RecheckTest(RecheckSetup, unittest.TestCase):
     def test_unchanged_item_moves(self):
         path = self.make_file()
@@ -101,9 +102,7 @@ class RecheckTest(RecheckSetup, unittest.TestCase):
         result = trash.move_to_trash([str(path)], expected)
         self.assertEqual(result["success"], [])
         self.assertEqual(result["failed"], [])
-        self.assertEqual(
-            result["skipped"], [{"path": str(path), "reason": "no longer exists"}]
-        )
+        self.assertEqual(result["skipped"], [{"path": str(path), "reason": "no longer exists"}])
 
     def test_folder_with_a_new_child_is_skipped(self):
         folder = self.work / "support"
