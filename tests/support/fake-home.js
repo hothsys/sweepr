@@ -209,6 +209,8 @@ function createFakeHome() {
     path.join(FAKE_HOME, "Library", "Caches", orphan.id, "cache.bin"),
     orphan.id.repeat(200),
   );
+  // One known developer cache, offered as its own category in the Orphans tab.
+  write(path.join(FAKE_HOME, ".npm", "_cacache", "blob.bin"), "cache".repeat(2000));
   write(path.join(FAKE_HOME, "Documents", "notes.txt"), "demo\n".repeat(2000));
   write(path.join(FAKE_HOME, "Downloads", "installer.dmg"), "demo".repeat(40000));
   pin(FAKE_HOME);

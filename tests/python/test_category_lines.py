@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from lib.associated_files import SEARCH_LOCATIONS
-from lib.orphan_scanner import SCAN_LOCATIONS
+from lib.orphan_scanner import DEVELOPER_CACHES, SCAN_LOCATIONS
 
 CATEGORIES_JS = Path(__file__).resolve().parents[2] / "static" / "js" / "categories.js"
 # Categories set directly in the scanners rather than from a location list
@@ -19,7 +19,7 @@ class CategoryLineTests(unittest.TestCase):
             quoted or bare
             for quoted, bare in re.findall(r'^  (?:"([^"]+)"|(\w+)):', block, re.MULTILINE)
         }
-        wanted = {name for name, _ in SEARCH_LOCATIONS + SCAN_LOCATIONS} | set(OTHER)
+        wanted = {name for name, _ in SEARCH_LOCATIONS + SCAN_LOCATIONS + DEVELOPER_CACHES} | set(OTHER)
         self.assertEqual(wanted - described, set())
 
 

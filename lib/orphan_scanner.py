@@ -17,6 +17,18 @@ HOME = Path.home()
 #   <TeamID>.<name>, which can't be matched to an installed app by name.
 # - Launch agent/daemon plists: the Agents tab judges those by whether their
 #   executable still exists, which is far more reliable than matching names.
+# Known developer caches, offered whether or not the tool is still installed:
+# every one is refetched or rebuilt on demand. Deliberately not here: the pnpm
+# store (projects link into it), Gradle and Maven (they can hold locally
+# published artifacts), old project folders, toolchains, and local AI models.
+DEVELOPER_CACHES = [
+    ("Xcode DerivedData", HOME / "Library" / "Developer" / "Xcode" / "DerivedData"),
+    ("npm Cache", HOME / ".npm" / "_cacache"),
+    ("Yarn Cache", HOME / "Library" / "Caches" / "Yarn"),
+    ("pip Cache", HOME / "Library" / "Caches" / "pip"),
+    ("Homebrew Downloads", HOME / "Library" / "Caches" / "Homebrew"),
+]
+
 SCAN_LOCATIONS = [
     ("Preferences", HOME / "Library" / "Preferences"),
     ("Preferences (ByHost)", HOME / "Library" / "Preferences" / "ByHost"),
@@ -209,6 +221,7 @@ def scan_orphans(known_bundle_ids, known_app_names):
             )
 
     orphans += _home_orphans(known_names_lower)
+    orphans += _developer_caches(seen)
 
     for o in orphans:
         o["vendor"] = o.get("vendor") or _extract_vendor(o["bundle_id"])
@@ -375,6 +388,45 @@ def _helpers_in_use():
             if isinstance(label, str):
                 names.add(label)
     return names
+
+
+def _developer_caches(seen, caches=DEVELOPER_CACHES):
+    """The known developer caches that exist and hold something.
+
+    One item per cache root: these are content stores their tools manage as a
+    whole, so removing part of one is the tool's job, not Sweepr's. A symlinked
+    root is skipped, since its size and contents live somewhere else.
+    """
+    found = []
+    for category, path in caches:
+        if path.is_symlink() or not path.is_dir():
+            continue
+        real = str(path.resolve())
+        if real in seen:
+            continue
+        size, complete = disk_usage(path)
+        if size == 0 or not complete:
+            continue
+        seen.add(real)
+        found.append(
+            {
+                "path": str(path),
+                "category": category,
+                "size": size,
+                "is_directory": True,
+                "likely_app": category,
+                "bundle_id": category,
+                "vendor": "Developer",
+                "protected": False,
+            }
+        )
+    if found:
+        log.info(
+            "_developer_caches: %d cache(s): %s",
+            len(found),
+            [o["path"] for o in found],
+        )
+    return found
 
 
 def _home_orphans(known_names_lower):

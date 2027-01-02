@@ -19,7 +19,21 @@ const ORPHAN_CATEGORY_ORDER = [
   "Spotlight",
   "Home Folder",
   "Command-line Tools",
+  "Xcode DerivedData",
+  "npm Cache",
+  "Yarn Cache",
+  "pip Cache",
+  "Homebrew Downloads",
 ];
+
+// Known caches their tools refetch or rebuild, not leftovers of removed apps
+const DEVELOPER_CACHE_CATEGORIES = new Set([
+  "Xcode DerivedData",
+  "npm Cache",
+  "Yarn Cache",
+  "pip Cache",
+  "Homebrew Downloads",
+]);
 
 let orphanCategories = []; // derived from orphanGroups, grouped by category
 
@@ -170,14 +184,14 @@ function renderOrphanDetail() {
       <div>
         <div class="detail-title">${escHtml(cat.category)}</div>
         <div class="category-info">${escHtml(categoryInfo(cat.category))}</div>
-        <div class="detail-version">${cat.files.length} orphaned file${cat.files.length !== 1 ? "s" : ""} — no longer associated with any installed app</div>
+        <div class="detail-version">${DEVELOPER_CACHE_CATEGORIES.has(cat.category) ? "A known developer cache, refetched or rebuilt on demand" : `${cat.files.length} orphaned file${cat.files.length !== 1 ? "s" : ""} — no longer associated with any installed app`}</div>
         <div class="detail-size">Total size: ${formatBytes(cat.total_size)}</div>
       </div>
     </div>
     ${appsHtml}
     ${cat.category === "Home Folder" ? '<p class="modal-note">Hidden folders get a visible name in the Trash (for example \u201collama (was .ollama)\u201d), since Finder hides names starting with a dot. Empty the Trash to free the space.</p>' : ""}
     ${cat.category === "Command-line Tools" ? '<p class="modal-note">These links are in a system folder, so macOS will ask for your administrator password to move them to the Trash.</p>' : ""}
-    ${renderRiskBanner({ level: "low", reason: "Named for apps that are no longer installed. Matching is by name, so review the list; everything goes to the Trash and can be restored" })}
+    ${renderRiskBanner(DEVELOPER_CACHE_CATEGORIES.has(cat.category) ? { level: "low", reason: "A cache its tool refetches or rebuilds on demand; everything goes to the Trash and can be restored" } : { level: "low", reason: "Named for apps that are no longer installed. Matching is by name, so review the list; everything goes to the Trash and can be restored" })}
     <div class="action-bar">
       <div class="total-size">Selected: <span>${formatBytes(removableSize)}</span></div>
       <button class="btn-cleanup" ${removable.length ? 'onclick="confirmOrphanCleanup()"' : "disabled"}>Clean Up</button>
