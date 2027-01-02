@@ -169,6 +169,7 @@ function renderOrphanDetail() {
       <div class="brew-icon" style="width:64px;height:64px;border-radius:14px;font-size:30px;margin-right:16px">&#128193;</div>
       <div>
         <div class="detail-title">${escHtml(cat.category)}</div>
+        <div class="detail-version category-info">${escHtml(categoryInfo(cat.category))}</div>
         <div class="detail-version">${cat.files.length} orphaned file${cat.files.length !== 1 ? "s" : ""} — no longer associated with any installed app</div>
         <div class="detail-size">Total size: ${formatBytes(cat.total_size)}</div>
       </div>

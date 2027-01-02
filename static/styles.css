@@ -391,6 +391,9 @@ body {
   word-break: break-all;
   color: var(--text-primary);
 }
+.file-category[title]:not([title=""]) {
+  cursor: help;
+}
 .file-category {
   font-size: 13px;
   color: #fff;
