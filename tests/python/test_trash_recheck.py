@@ -108,6 +108,11 @@ class RecheckTest(RecheckSetup, unittest.TestCase):
         folder = self.work / "support"
         folder.mkdir()
         (folder / "data.txt").write_text("old")
+        # Pin the folder's times to the epoch first: adding a child right
+        # after the identity is recorded does not reliably move a folder's
+        # modification time (ext4 often leaves it unchanged), so without
+        # this the test passes or fails depending on the filesystem
+        os.utime(folder, ns=(0, 0))
         expected = {str(folder): trash.item_identity(folder)}
         (folder / "new-work.txt").write_text("written after the scan")
         result = trash.move_to_trash([str(folder)], expected)
@@ -193,6 +198,11 @@ class HandlerRecheckTest(RecheckSetup, unittest.TestCase):
             "is_system": False,
             "size": 1024,
         }
+        # Pin the bundle's times to the epoch first, as in
+        # test_folder_with_a_new_child_is_skipped: a child added right after
+        # the identity is recorded does not reliably move the modification
+        # time, which would make this test filesystem-dependent
+        os.utime(bundle, ns=(0, 0))
         with server._offered_lock:
             server._app_identities[app["path"]] = trash.item_identity(bundle)
             server._offered_files[app["path"]] = {str(support): trash.item_identity(support)}
@@ -229,6 +239,33 @@ class HandlerRecheckTest(RecheckSetup, unittest.TestCase):
         self.assertEqual(quit_calls, [], "a changed app must not be quit either")
         self.assertTrue(bundle.exists())
         self.assertTrue((support / "data.txt").exists())
+
+    def test_files_view_records_the_bundle_identity_it_shows(self):
+        # The bundle baseline is recorded again when the confirm view loads
+        # its files, so a rescan between the app list and the confirm view
+        # cannot leave the re-check comparing against a scan the user
+        # never confirmed from
+        bundle = self.work / "Notes.app"
+        (bundle / "Contents").mkdir(parents=True)
+        app = {
+            "name": "Notes",
+            "path": str(bundle),
+            "bundle_id": "com.example.notes",
+            "is_system": False,
+            "size": 1024,
+        }
+        with server._offered_lock:
+            server._app_identities[app["path"]] = ("stale",)
+        patches = {
+            "find_app": lambda identifier: app,
+            "find_associated_files": lambda *args, **kwargs: [],
+            "_other_apps": lambda app: [],
+        }
+        with mock.patch.multiple(server, **patches):
+            handler = FakeHandler({})
+            handler._handle_files(app["path"])
+        self.assertEqual(handler.sent[0][0], 200)
+        self.assertEqual(server._app_identities[app["path"]], trash.item_identity(bundle))
 
     def test_retry_token_covers_failed_files_not_skipped_ones(self):
         # Bundle moves, one file fails, one is skipped for changing: the

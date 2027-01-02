@@ -834,6 +834,11 @@ class RequestHandler(BaseHTTPRequestHandler):
             _offered_files[app["path"]] = _identities(
                 f["path"] for f in files if not f.get("protected")
             )
+            # Tie the bundle baseline to this confirm view, next to its
+            # files: a rescan between the app list and here rebuilds
+            # _app_identities, and the re-check should compare against the
+            # bundle as the view the user confirms from saw it
+            _app_identities[app["path"]] = item_identity(app["path"])
         total = sum(f["size"] for f in files)
         log.info(
             "_handle_files: found %d files (%.1f KB) for '%s'",
