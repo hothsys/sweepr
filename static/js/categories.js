@@ -37,6 +37,16 @@ const CATEGORY_INFO = {
     "Terminal commands that point into the app. Removed, those commands no longer work.",
   "Web Shortcut": "A shortcut that opens a web page. Removed, only the shortcut goes.",
   Leftover: "A folder left behind by an uninstalled app. Removed, anything still inside goes too.",
+  "Xcode DerivedData":
+    "Build files Xcode recreates for your projects. Removed, the next build takes longer.",
+  "npm Cache":
+    "Downloaded npm packages kept for reuse. Removed, npm downloads them again when needed.",
+  "Yarn Cache":
+    "Downloaded Yarn packages kept for reuse. Removed, Yarn downloads them again when needed.",
+  "pip Cache":
+    "Downloaded Python packages kept for reuse. Removed, pip downloads them again when needed.",
+  "Homebrew Downloads":
+    "Installers and source archives Homebrew downloaded. Removed, Homebrew downloads them again if needed.",
 };
 
 function categoryInfo(category) {
