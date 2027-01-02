@@ -233,9 +233,10 @@ function confirmOrphanCleanup() {
     showToast("Nothing selected", "error");
     return;
   }
+  const isDeveloperCache = DEVELOPER_CACHE_CATEGORIES.has(selectedOrphan.category);
   openModal(`
-      <h3>Clean up orphaned files?</h3>
-      <p>This will move ${paths.length} orphaned file${paths.length !== 1 ? "s" : ""} from <strong>${escHtml(selectedOrphan.category)}</strong> to the Trash.</p>
+      <h3>${isDeveloperCache ? "Clean up developer cache?" : "Clean up orphaned files?"}</h3>
+      <p>This will move ${paths.length} ${isDeveloperCache ? `item${paths.length !== 1 ? "s" : ""}` : `orphaned file${paths.length !== 1 ? "s" : ""}`} from <strong>${escHtml(selectedOrphan.category)}</strong> to the Trash.${isDeveloperCache ? " Its tool refetches or rebuilds it on demand." : ""}</p>
       ${trashNotes(paths)}
       <div class="modal-actions">
         <button class="btn-cancel" onclick="this.closest('.modal-overlay').remove()">Cancel</button>

@@ -1,6 +1,6 @@
 // Read-only checks of the Orphans tab, on seeded leftover files for an app
-// that is not installed. No test clicks Clean Up: the removal guards are
-// covered by the unit tests, not here.
+// that is not installed. The confirm dialog is opened and cancelled, never
+// confirmed: the removal guards are covered by the unit tests, not here.
 const fs = require("node:fs");
 const { test, expect } = require("../support/fixtures");
 const { ORPHAN_APP } = require("../support/fake-home");
@@ -45,6 +45,13 @@ test("opening a developer cache shows its plain line", async ({ page }) => {
   await expect(page.locator(".detail-version")).toContainText(
     "known developer cache",
   );
+  await page.locator(".btn-cleanup").click();
+  const modal = page.locator(".modal-overlay");
+  await expect(modal.locator("h3")).toHaveText("Clean up developer cache?");
+  await expect(modal).toContainText("move 1 item from npm Cache to the Trash");
+  await expect(modal).not.toContainText("orphaned");
+  await modal.locator(".btn-cancel").click();
+  await expect(modal).toHaveCount(0);
 });
 
 test("search filters the categories", async ({ page }) => {
