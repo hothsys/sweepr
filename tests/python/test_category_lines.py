@@ -19,7 +19,9 @@ class CategoryLineTests(unittest.TestCase):
             quoted or bare
             for quoted, bare in re.findall(r'^  (?:"([^"]+)"|(\w+)):', block, re.MULTILINE)
         }
-        wanted = {name for name, _ in SEARCH_LOCATIONS + SCAN_LOCATIONS + DEVELOPER_CACHES} | set(OTHER)
+        wanted = {name for name, _ in SEARCH_LOCATIONS + SCAN_LOCATIONS + DEVELOPER_CACHES} | set(
+            OTHER
+        )
         self.assertEqual(wanted - described, set())
 
 

@@ -390,13 +390,15 @@ def _helpers_in_use():
     return names
 
 
-def _developer_caches(seen, caches=DEVELOPER_CACHES):
+def _developer_caches(seen, caches=None):
     """The known developer caches that exist and hold something.
 
     One item per cache root: these are content stores their tools manage as a
     whole, so removing part of one is the tool's job, not Sweepr's. A symlinked
     root is skipped, since its size and contents live somewhere else.
     """
+    if caches is None:
+        caches = DEVELOPER_CACHES
     found = []
     for category, path in caches:
         if path.is_symlink() or not path.is_dir():

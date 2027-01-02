@@ -58,9 +58,7 @@ class DeveloperCacheTests(unittest.TestCase):
     def test_already_seen_path_is_not_offered_twice(self):
         path = self.cache("Homebrew")
         seen = {str(path.resolve())}
-        self.assertEqual(
-            _developer_caches(seen, [("Homebrew Downloads", path)]), []
-        )
+        self.assertEqual(_developer_caches(seen, [("Homebrew Downloads", path)]), [])
 
 
 if __name__ == "__main__":
