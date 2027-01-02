@@ -256,14 +256,22 @@ async function doOrphanCleanup() {
     const result = await postJson("/api/orphans/trash", { paths });
     if (result.success && result.success.length > 0) {
       const failedNote = result.failed?.length ? `, ${result.failed.length} failed` : "";
+      const skippedNote = skippedTrashNote(result);
       showToast(
-        `Moved ${result.success.length} item(s) to the Trash${failedNote}`,
-        result.failed?.length ? "error" : "success",
+        `Moved ${result.success.length} item(s) to the Trash${failedNote}${skippedNote ? `. ${skippedNote}` : ""}`,
+        result.failed?.length || skippedNote ? "error" : "success",
       );
       selectedOrphan = null;
       if (currentTab === "orphans")
         detailPanel.innerHTML = '<div class="detail-empty">Select a category to view files</div>';
       await fetchOrphans();
+    } else if (result.skipped && result.skipped.length > 0) {
+      const failedNote = result.failed?.length ? ` Failed: ${result.failed[0].error}` : "";
+      showToast(`${skippedTrashNote(result)}${failedNote}`, "error");
+      if (btn?.isConnected) {
+        btn.disabled = false;
+        btn.textContent = "Clean Up";
+      }
     } else if (result.failed && result.failed.length > 0) {
       showToast(`Failed: ${result.failed[0].error}`, "error");
       if (btn?.isConnected) {

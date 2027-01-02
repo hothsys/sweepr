@@ -387,7 +387,17 @@ async function trashBrewLeftovers() {
   if (!paths.length) return;
   try {
     const result = await postJson("/api/brew/leftovers/trash", { paths });
-    if (result.failed?.length) showToast(`Failed: ${result.failed[0].error}`, "error");
+    const skippedNote = skippedTrashNote(result);
+    if (result.failed?.length)
+      showToast(
+        `Failed: ${result.failed[0].error}${skippedNote ? `. ${skippedNote}` : ""}`,
+        "error",
+      );
+    else if (skippedNote)
+      showToast(
+        `${result.success.length ? `Moved ${result.success.length} item(s) to the Trash. ` : ""}${skippedNote}`,
+        "error",
+      );
     else showToast(`Moved ${result.success.length} item(s) to the Trash`, "success");
   } catch (e) {
     showToast(`Couldn't move leftovers: ${e.message}`, "error");

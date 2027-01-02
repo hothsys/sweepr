@@ -61,8 +61,10 @@ from lib.trash import (
     delete_login_items,
     find_login_items,
     is_safe_to_trash,
+    item_identity,
     move_to_trash,
     quit_app,
+    recheck_item,
 )
 
 PORT = int(os.environ.get("SWEEPR_PORT", 47836))
@@ -138,12 +140,21 @@ _sizes_gen = 0
 _brew_gen = 0
 
 # Paths the UI was actually shown. Trash requests may only name these, so the
-# endpoints can't be used to remove arbitrary files.
+# endpoints can't be used to remove arbitrary files. Each offered path maps to
+# the identity the scan recorded for it (lib.trash.item_identity); right
+# before a move the item is re-checked against that identity and skipped if
+# it changed, was replaced or vanished since the scan (#127).
 _offered_lock = threading.Lock()
-_offered_orphans = set()
+_offered_orphans = {}  # path -> identity
 _offered_agents = {}  # plist path -> agent dict
-_offered_files = {}  # app path -> set of associated file paths
-_offered_brew_leftovers = set()  # home folders found after a Homebrew uninstall
+_offered_agent_identities = {}  # plist path -> identity
+_offered_files = {}  # app path -> {associated file path: identity}
+_offered_brew_leftovers = {}  # home folder path -> identity, found after a brew uninstall
+_app_identities = {}  # app path -> identity as of the app scan the UI was shown
+
+
+def _identities(paths):
+    return {p: item_identity(p) for p in paths}
 
 
 # A removed bundle can no longer supply a fresh offer. Keep a narrow, temporary
@@ -341,6 +352,11 @@ def get_apps(force_refresh=False):
                     str(Path.home() / "Applications"),
                 ):
                     a["brew_cask"] = token
+            # Baseline for the re-check before trashing: the bundle as this
+            # scan, the one the UI lists, saw it
+            with _offered_lock:
+                _app_identities.clear()
+                _app_identities.update(_identities(a["path"] for a in _apps_cache))
             _start_size_computation(_apps_cache)
         else:
             system = sum(1 for a in _apps_cache if a.get("is_system"))
@@ -489,8 +505,8 @@ def _invalidate_storage_above(paths):
                 _storage_cache[key]["mtime"] = None
 
 
-def _trash(paths):
-    result = move_to_trash(paths)
+def _trash(paths, expected=None):
+    result = move_to_trash(paths, expected)
     if result["success"]:
         _invalidate_storage_above(result["success"])
     return result
@@ -723,6 +739,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             with _offered_lock:
                 _offered_agents.clear()
                 _offered_agents.update({a["path"]: a for a in agents})
+                _offered_agent_identities.clear()
+                _offered_agent_identities.update(_identities(a["path"] for a in agents))
             log.info("GET /api/agents → %d agents", len(agents))
             self._send_json({"agents": agents})
         elif path == "/api/startup-items":
@@ -813,7 +831,9 @@ class RequestHandler(BaseHTTPRequestHandler):
             app["bundle_id"], app["name"], app["path"], _other_apps(app), discover=discover
         )
         with _offered_lock:
-            _offered_files[app["path"]] = {f["path"] for f in files if not f.get("protected")}
+            _offered_files[app["path"]] = _identities(
+                f["path"] for f in files if not f.get("protected")
+            )
         total = sum(f["size"] for f in files)
         log.info(
             "_handle_files: found %d files (%.1f KB) for '%s'",
@@ -878,22 +898,22 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
 
         data = self._body
-        paths = []
         file_paths = _str_list(data.get("file_paths", []))
         if file_paths is None:
             self._send_error(400, "file_paths must be a list of strings")
             return
         with _offered_lock:
             offered = _offered_files.get(app["path"])
+            app_identity = _app_identities.get(app["path"], ...)
         if offered is None:
             log.info("_handle_trash: no file list cached for '%s', scanning now", app["name"])
-            offered = {
+            offered = _identities(
                 f["path"]
                 for f in find_associated_files(
                     app["bundle_id"], app["name"], app["path"], _other_apps(app)
                 )
                 if not f.get("protected")
-            }
+            )
         file_paths, unknown = _offered_only(file_paths, offered)
         if unknown:
             log.warning(
@@ -904,9 +924,47 @@ class RequestHandler(BaseHTTPRequestHandler):
             )
             self._send_error(403, "Request includes files that are not associated with this app")
             return
-        for fp in file_paths:
-            paths.append(fp)
         include_app = data.get("include_app", True)
+        if app_identity is ...:
+            # No app scan recorded this bundle (the list the UI showed came
+            # from elsewhere): baseline it now, so the move is still
+            # re-checked after the quit below. A recorded None is different:
+            # the scan saw it but couldn't stat it, and stays unverifiable.
+            app_identity = item_identity(app["path"])
+        if include_app:
+            # The app is the anchor of this removal. If it changed since the
+            # scan (an update landed, say), its support files are the new
+            # version's too, so remove nothing and let the user rescan and
+            # re-confirm, rather than skipping the bundle and deleting its
+            # data anyway. Checked before quitting: a changed app is not
+            # Sweepr's to stop either.
+            reason = recheck_item(app["path"], app_identity)
+            if reason is not None:
+                log.warning(
+                    "_handle_trash: skipping '%s' and its %d file(s): app %s",
+                    app["name"],
+                    len(file_paths),
+                    reason,
+                )
+                _invalidate_apps()  # the listed app is stale; next list rescans
+                self._send_json(
+                    {
+                        "success": [],
+                        "failed": [],
+                        "skipped": [{"path": app["path"], "reason": reason}]
+                        + [
+                            {
+                                "path": fp,
+                                "reason": "not removed because the app changed since the scan",
+                            }
+                            for fp in file_paths
+                        ],
+                        "total_freed": 0,
+                        "quit": None,
+                        "login_items_removed": [],
+                    }
+                )
+                return
         quit_info = None
         login_items = []
         if include_app and not app.get("webloc") and not app.get("leftover"):
@@ -922,15 +980,33 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return
             # Matched now, deleted after the move succeeds (see find_login_items)
             login_items = find_login_items(app["path"])
-        if include_app:
-            paths.append(app["path"])
 
         # Sizes come from our own data, never from the client
         file_sizes = {fp: disk_usage(fp)[0] for fp in file_paths}
 
         log.info("_handle_trash: trashing '%s' + %d associated files", app["name"], len(file_paths))
+        # Captured before any move, while the files are still where the scan
+        # saw them. A retry token is issued below only for files that failed;
+        # skipped (changed) files are not retryable and need a rescan.
         retry_original = {fp: _trash_retry_identity(fp) for fp in file_paths} if include_app else {}
-        result = _trash(paths)
+        if include_app:
+            # Bundle first, re-checked at its move: if it changed during the
+            # quit above, the files stay with it (see the anchor check).
+            result = _trash([app["path"]], {app["path"]: app_identity})
+            if result["success"]:
+                files_result = _trash(file_paths, {fp: offered[fp] for fp in file_paths})
+                for key in ("success", "failed", "skipped"):
+                    result[key].extend(files_result[key])
+            elif file_paths:
+                result["skipped"].extend(
+                    {
+                        "path": fp,
+                        "reason": "not removed because the app was not removed",
+                    }
+                    for fp in file_paths
+                )
+        else:
+            result = _trash(file_paths, {fp: offered[fp] for fp in file_paths})
         success_set = set(result["success"])
         total_freed = sum(size for fp, size in file_sizes.items() if fp in success_set)
         if app["path"] in success_set:
@@ -942,21 +1018,26 @@ class RequestHandler(BaseHTTPRequestHandler):
         )
 
         log.info(
-            "_handle_trash: done: %d succeeded, %d failed, %.1f MB freed",
+            "_handle_trash: done: %d succeeded, %d failed, %d skipped, %.1f MB freed",
             len(result["success"]),
             len(result["failed"]),
+            len(result["skipped"]),
             total_freed / 1024 / 1024,
         )
         if result["failed"]:
             for f in result["failed"]:
                 log.error("_handle_trash: failed to trash %s: %s", f["path"], f["error"])
+        for s in result["skipped"]:
+            log.warning("_handle_trash: skipped %s: %s", s["path"], s["reason"])
 
         if result["success"]:
             with _offered_lock:
                 if app["path"] in success_set:
                     _offered_files.pop(app["path"], None)
+                    _app_identities.pop(app["path"], None)
                 elif app["path"] in _offered_files:
-                    _offered_files[app["path"]] -= success_set
+                    for fp in success_set:
+                        _offered_files[app["path"]].pop(fp, None)
             _invalidate_apps()
 
         if app["path"] in success_set:
@@ -1157,7 +1238,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             size, _ = disk_usage(path)
             leftovers.append({"path": path, "size": size})
         with _offered_lock:
-            _offered_brew_leftovers.update(leftover["path"] for leftover in leftovers)
+            _offered_brew_leftovers.update(_identities(leftover["path"] for leftover in leftovers))
         if leftovers:
             log.info(
                 "_handle_brew_uninstall: leftovers for %s: %s",
@@ -1177,17 +1258,20 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
         with _offered_lock:
             paths, unknown = _offered_only(paths, _offered_brew_leftovers)
+            expected = {p: _offered_brew_leftovers[p] for p in paths}
         if unknown:
             log.warning("_handle_brew_leftovers_trash: rejected paths not offered: %s", unknown[:5])
             self._send_error(403, "Request includes paths that weren't offered as leftovers")
             return
-        result = _trash(paths)
+        result = _trash(paths, expected)
         with _offered_lock:
-            _offered_brew_leftovers.difference_update(result["success"])
+            for p in result["success"]:
+                _offered_brew_leftovers.pop(p, None)
         log.info(
-            "_handle_brew_leftovers_trash: %d succeeded, %d failed",
+            "_handle_brew_leftovers_trash: %d succeeded, %d failed, %d skipped",
             len(result["success"]),
             len(result["failed"]),
+            len(result["skipped"]),
         )
         self._send_json(result)
 
@@ -1245,11 +1329,13 @@ class RequestHandler(BaseHTTPRequestHandler):
         with _offered_lock:
             _offered_orphans.clear()
             _offered_orphans.update(
-                f["path"]
-                for g in orphans
-                for a in g["apps"]
-                for f in a["files"]
-                if not f.get("protected")
+                _identities(
+                    f["path"]
+                    for g in orphans
+                    for a in g["apps"]
+                    for f in a["files"]
+                    if not f.get("protected")
+                )
             )
         total_size = sum(g["total_size"] for g in orphans)
         log.info(
@@ -1265,6 +1351,7 @@ class RequestHandler(BaseHTTPRequestHandler):
 
         with _offered_lock:
             paths, unknown = _offered_only(paths, _offered_orphans)
+            expected = {p: _offered_orphans[p] for p in paths}
         if unknown:
             log.warning(
                 "_handle_orphan_trash: rejected %d path(s) not in the last orphan scan: %s",
@@ -1275,13 +1362,15 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
 
         log.info("_handle_orphan_trash: trashing %d orphan paths", len(paths))
-        result = _trash(paths)
+        result = _trash(paths, expected)
         with _offered_lock:
-            _offered_orphans.difference_update(result["success"])
+            for p in result["success"]:
+                _offered_orphans.pop(p, None)
         log.info(
-            "_handle_orphan_trash: %d succeeded, %d failed",
+            "_handle_orphan_trash: %d succeeded, %d failed, %d skipped",
             len(result["success"]),
             len(result["failed"]),
+            len(result["skipped"]),
         )
         self._send_json(result)
 
@@ -1292,6 +1381,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
         with _offered_lock:
             agents = [_offered_agents.get(p) for p in paths]
+            expected = {p: _offered_agent_identities.get(p) for p in paths}
         if None in agents:
             unknown = [p for p, a in zip(paths, agents) if a is None]
             log.warning(
@@ -1303,7 +1393,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
 
         log.info("_handle_agent_trash: removing %d agent(s)", len(agents))
-        success, failed, warnings = [], [], []
+        success, failed, skipped, warnings = [], [], [], []
         for agent in agents:
             path = agent["path"]
             # Check before bootout: unloading a protected job (Sweepr's own) would
@@ -1315,9 +1405,10 @@ class RequestHandler(BaseHTTPRequestHandler):
             # Trash first: if that fails (root-owned plist, cancelled prompt) the job
             # must keep running rather than end up stopped but still installed.
             # bootout targets the label, so it works after the plist has moved.
-            result = _trash([path])
+            result = _trash([path], {path: expected.get(path)})
             success.extend(result["success"])
             failed.extend(result["failed"])
+            skipped.extend(result["skipped"])
             if not result["success"]:
                 continue
             unloaded, err = unload_agent(agent["label"], agent["scope"])
@@ -1332,13 +1423,17 @@ class RequestHandler(BaseHTTPRequestHandler):
         with _offered_lock:
             for p in success:
                 _offered_agents.pop(p, None)
+                _offered_agent_identities.pop(p, None)
         log.info(
-            "_handle_agent_trash: %d succeeded, %d failed, %d still loaded",
+            "_handle_agent_trash: %d succeeded, %d failed, %d skipped, %d still loaded",
             len(success),
             len(failed),
+            len(skipped),
             len(warnings),
         )
-        self._send_json({"success": success, "failed": failed, "warnings": warnings})
+        self._send_json(
+            {"success": success, "failed": failed, "skipped": skipped, "warnings": warnings}
+        )
 
     def _body_path(self):
         """The normalized "path" string from the body, or None if missing or not a string."""

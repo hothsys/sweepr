@@ -714,6 +714,9 @@ body {
   position: fixed;
   bottom: 24px;
   right: 24px;
+  /* Skipped-item notes name full paths; keep them on screen and wrapping */
+  max-width: min(560px, calc(100vw - 48px));
+  overflow-wrap: anywhere;
   padding: 14px 20px;
   border-radius: 10px;
   font-size: 16px;

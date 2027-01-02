@@ -548,13 +548,21 @@ function getSelectedFiles() {
 
 function renderTrashPending(app) {
   const pending = app._trashPending;
-  const retryable = pending.bundleMoved ? pending.retryPaths.length : pending.failed.length;
+  // Skipped here are files held back because the bundle itself did not move
+  // (#127 bundle-first): they were never attempted, so a retry re-requests
+  // them with the bundle and the server re-checks each one again.
+  const skipped = pending.skipped || [];
+  const retryable = pending.bundleMoved
+    ? pending.retryPaths.length
+    : pending.failed.length + skipped.length;
   detailPanel.innerHTML = `
     <div class="detail-header"><div class="detail-title">${escHtml(app.name)}</div></div>
     <div class="section-title">${pending.moved ? "Partly moved to Trash" : "Nothing moved to Trash"}</div>
     ${pending.bundleMoved ? "<p>The app itself moved to Trash. These items are still here.</p>" : ""}
     <ul class="files-list trash-failures">${pending.failed
       .map(({ path, error }) => `<li class="file-item">${escHtml(path)}: ${escHtml(error)}</li>`)
+      .join("")}${skipped
+      .map(({ path, reason }) => `<li class="file-item">${escHtml(path)}: ${escHtml(reason)}</li>`)
       .join("")}</ul>
     ${retryable ? `<button class="btn-trash" ${isRemoving ? "disabled" : ""} onclick="confirmTrashRetry()">Retry failed items</button>` : "<p>No safe retry is available for these items.</p>"}
   `;
@@ -563,11 +571,13 @@ function renderTrashPending(app) {
 function confirmTrashRetry() {
   const pending = selectedApp?._trashPending;
   if (!pending || isRemoving) return;
-  const count = pending.bundleMoved ? pending.retryPaths.length : pending.failed.length;
+  const count = pending.bundleMoved
+    ? pending.retryPaths.length
+    : pending.failed.length + (pending.skipped?.length || 0);
   if (!count) return;
   openModal(`
     <h3>Retry ${count} failed ${count === 1 ? "item" : "items"}?</h3>
-    <p>Only previously selected items that failed will be tried again.</p>
+    <p>Only previously selected items that did not move will be tried again.</p>
     <div class="modal-actions">
       <button class="btn-cancel" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
       <button class="btn-confirm" onclick="doTrash()">Retry</button>
@@ -582,7 +592,12 @@ async function doTrash() {
   const pending = app._trashPending;
   if (pending?.bundleMoved && !pending.retryToken) return;
   const requested = pending
-    ? pending.failed.map((item) => item.path).filter((path) => path !== app.path)
+    ? [
+        ...new Set([
+          ...pending.failed.map((item) => item.path),
+          ...(pending.skipped || []).map((item) => item.path),
+        ]),
+      ].filter((path) => path !== app.path)
     : getSelectedFiles().paths;
   const includeApp = !pending || pending.failed.some((item) => item.path === app.path);
   const payload = pending?.bundleMoved
@@ -604,11 +619,17 @@ async function doTrash() {
       : [];
     const failed = [...carried, ...(result.failed || [])];
     const appTrashed = pending?.bundleMoved || success.includes(app.path);
+    const skippedNote = skippedTrashNote(result);
+    // Files skipped only because the bundle did not move stay with the
+    // pending retry above; files skipped for changing since the scan do
+    // not, they need a rescan (the toast below says so).
+    const heldBack = includeApp && !appTrashed ? result.skipped || [] : [];
     if (failed.length) {
       app._running = false;
       app._trashPending = {
         id,
         failed,
+        skipped: heldBack,
         bundleMoved: appTrashed,
         moved: Boolean(pending?.moved || success.length),
         retryToken: result.retry_token,
@@ -622,9 +643,11 @@ async function doTrash() {
         associatedFiles = [];
       }
       showToast(
-        app._trashPending.moved
-          ? "Partly moved to Trash. See failed items."
-          : "Nothing moved to Trash. See failed items.",
+        `${
+          app._trashPending.moved
+            ? "Partly moved to Trash. See failed items."
+            : "Nothing moved to Trash. See failed items."
+        }${skippedNote && !heldBack.length ? ` ${skippedNote}` : ""}`,
         app._trashPending.moved ? "partial" : "error",
       );
     } else if (success.length) {
@@ -632,8 +655,8 @@ async function doTrash() {
       if (result.quit?.was_running) notes.push(result.quit.forced ? "force-quit it" : "quit it");
       if (result.login_items_removed?.length) notes.push("removed its login item");
       showToast(
-        `Moved ${success.length} item(s) to Trash${notes.length ? ` (${notes.join(", ")})` : ""}`,
-        "success",
+        `Moved ${success.length} item(s) to Trash${notes.length ? ` (${notes.join(", ")})` : ""}${skippedNote ? `. ${skippedNote}` : ""}`,
+        skippedNote ? "partial" : "success",
       );
       pendingAppTrash.delete(app.path);
       delete app._trashPending;
@@ -647,6 +670,15 @@ async function doTrash() {
             detailPanel.innerHTML = '<div class="detail-empty">Select an app to view details</div>';
         }
       }
+    } else if (result.skipped && result.skipped.length > 0) {
+      // Nothing moved and nothing failed: everything was skipped, e.g. the
+      // bundle changed since the scan and kept its files with it. Failures
+      // are handled by the pending branch above, so no failed toast here.
+      // Drop any pending retry: re-trying against the stale scan would only
+      // skip again, a rescan is the way forward.
+      pendingAppTrash.delete(app.path);
+      delete app._trashPending;
+      showToast(skippedNote, "error");
     }
     if (currentTab === "apps") renderAppList();
   } catch (e) {
